@@ -1,0 +1,30 @@
+import { Platform } from 'react-native';
+
+export const SP = {
+  bg: '#f8f8f6',
+  surface: '#ffffff',
+  surfaceMuted: '#f1f1ed',
+  segmentBg: '#eaeae4',
+  border: '#e5e5df',
+  borderStrong: '#d4d4cc',
+  ink: '#111214',
+  inkSoft: '#363632',
+  muted: '#767670',
+  blue: '#0071e3',
+  blueSoft: 'rgba(0, 113, 227, 0.10)',
+  orange: '#ea580c',
+  orangeBorder: '#fed7aa',
+  orangeSoft: '#fff7ed',
+  green: '#16a34a',
+  greenBorder: '#bbf7d0',
+  greenSoft: '#f0fdf4',
+  red: '#dc2626',
+  redSoft: '#fef2f2',
+  yellow: '#facc15',
+  yellowSoft: '#fefce8',
+  mono: Platform.select({
+    ios: 'Menlo',
+    android: 'monospace',
+    default: 'monospace',
+  }) as string,
+} as const;
