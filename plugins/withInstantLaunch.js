@@ -11,10 +11,10 @@ module.exports = function withInstantLaunch(config) {
           if (existing) existing._ = value;
           else items.push({ $: { name }, _: value });
         };
-        upsert('windowSplashScreenBackground', '#f8f8f6');
-        upsert('windowSplashScreenAnimatedIcon', '@android:color/transparent');
-        upsert('windowSplashScreenAnimationDuration', '0');
         upsert('android:windowBackground', '#f8f8f6');
+        upsert('android:windowSplashScreenBackground', '#f8f8f6');
+        upsert('android:windowSplashScreenAnimatedIcon', '@android:color/transparent');
+        upsert('android:windowSplashScreenAnimationDuration', '0');
         style.item = items;
       }
     }
