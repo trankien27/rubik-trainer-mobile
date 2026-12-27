@@ -11,7 +11,8 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.rubiktrainer.mobile"
+      "bundleIdentifier": "com.rubiktrainer.mobile",
+      "buildNumber": "1"
     },
     "android": {
       "package": "com.rubiktrainer.mobile",

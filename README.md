@@ -26,4 +26,6 @@ npm start
 git tag v1.0.1
 git push origin main --tags
 ```
-GitHub Actions (`.github/workflows/release.yml`) sẽ tự động chạy `expo prebuild --platform android`, build file `app-release.apk` và đính kèm thẳng lên GitHub Release `v1.0.1` để app tự động phát hiện và cập nhật!
+GitHub Actions (`.github/workflows/release.yml`) sẽ tự động build song song cả **Android (`RubikTrainer-vX.Y.Z.apk`)** và **iOS (`RubikTrainer-vX.Y.Z-unsigned.ipa`)**, rồi đính kèm lên GitHub Release.
+- **Android**: tải file `.apk` cài trực tiếp (và từ bản sau app tự phát hiện, tải ngầm & hiện popup cài đặt).
+- **iOS**: tải file `-unsigned.ipa` và cài lên iPhone bằng **Sideloadly / AltStore / SideStore / TrollStore**.
