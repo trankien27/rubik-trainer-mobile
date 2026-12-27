@@ -1,14 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import {
   FlatList,
+  Image,
+  Modal,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import { Check, Search } from 'lucide-react-native';
+import { Check, Search, X } from 'lucide-react-native';
 import { CFOP_HANDBOOK, type CfopCase, type CfopCategoryKey } from '../data/cfopHandbook';
+import { CFOP_IMAGES } from '../data/cfopImages';
 import { SP } from '../theme/stackmatPure';
 
 interface HandbookScreenProps {
@@ -16,13 +19,16 @@ interface HandbookScreenProps {
   onToggleLearned: (caseId: string, category: CfopCategoryKey) => void;
 }
 
+type FlatCase = CfopCase & { groupTitle: string };
+
 export function HandbookScreen({ learnedIds, onToggleLearned }: HandbookScreenProps) {
   const [cat, setCat] = useState<CfopCategoryKey>('pll');
   const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<FlatCase | null>(null);
 
   const allCases = useMemo(() => {
     const groups = CFOP_HANDBOOK[cat] || [];
-    const flat: Array<CfopCase & { groupTitle: string }> = [];
+    const flat: FlatCase[] = [];
     for (const g of groups) {
       for (const c of g.cases) {
         flat.push({ ...c, groupTitle: g.title });
@@ -87,43 +93,107 @@ export function HandbookScreen({ learnedIds, onToggleLearned }: HandbookScreenPr
         <Search size={15} color={SP.muted} />
         <TextInput
           style={styles.searchInput}
-          placeholder={`Tìm nhanh ${cat.toUpperCase()} (VD: T, Sune, Ua...)`}
+          placeholder={`Tìm nhanh ${cat.toUpperCase()} (VD: T, Sune, U1...)`}
           placeholderTextColor={SP.muted}
           value={query}
           onChangeText={setQuery}
         />
       </View>
 
+      {/* 3-Column Visual Grid (Tap tile to open algorithm) */}
       <FlatList
+        key={cat}
         data={filtered}
+        numColumns={3}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 18, gap: 8 }}
+        columnWrapperStyle={styles.gridRow}
+        contentContainerStyle={styles.gridContent}
         renderItem={({ item }) => {
           const learned = learnedIds.has(item.id);
+          const imgSrc = CFOP_IMAGES[item.image];
           return (
-            <View style={styles.card}>
-              <View style={styles.codeBox}>
-                <Text style={styles.codeText}>{item.code}</Text>
+            <Pressable
+              style={[styles.tile, learned && styles.tileLearned]}
+              onPress={() => setSelected(item)}
+            >
+              {learned ? (
+                <View style={styles.learnedDot}>
+                  <Check size={11} color="#ffffff" strokeWidth={3} />
+                </View>
+              ) : null}
+              <View style={styles.tileImgWrap}>
+                {imgSrc ? (
+                  <Image source={imgSrc} style={styles.tileImg} resizeMode="contain" />
+                ) : (
+                  <Text style={styles.fallbackCode}>{item.code}</Text>
+                )}
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.groupText} numberOfLines={1}>
-                  {item.groupTitle}
-                </Text>
-                <Text style={styles.algText}>{item.algorithm}</Text>
-              </View>
-              <Pressable
-                style={[styles.learnBtn, learned && styles.learnBtnOn]}
-                onPress={() => onToggleLearned(item.id, cat)}
-              >
-                {learned ? <Check size={13} color={SP.green} /> : null}
-                <Text style={[styles.learnText, learned && styles.learnTextOn]}>
-                  {learned ? 'Thuộc' : 'Chưa'}
-                </Text>
-              </Pressable>
-            </View>
+              <Text style={styles.tileCode} numberOfLines={1}>
+                {item.code}
+              </Text>
+            </Pressable>
           );
         }}
       />
+
+      {/* Enlarged Case Preview + Algorithm Modal */}
+      <Modal
+        visible={Boolean(selected)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSelected(null)}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={() => setSelected(null)}>
+          {selected ? (
+            <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
+              <View style={styles.modalHead}>
+                <View style={styles.codePill}>
+                  <Text style={styles.codePillText}>
+                    {cat.toUpperCase()} · {selected.code}
+                  </Text>
+                </View>
+                <Pressable
+                  style={styles.modalCloseBtn}
+                  onPress={() => setSelected(null)}
+                  accessibilityLabel="Đóng"
+                >
+                  <X size={16} color={SP.ink} />
+                </Pressable>
+              </View>
+
+              <Text style={styles.modalGroup}>{selected.groupTitle}</Text>
+
+              <View style={styles.modalPreviewWrap}>
+                {CFOP_IMAGES[selected.image] ? (
+                  <Image
+                    source={CFOP_IMAGES[selected.image]}
+                    style={styles.modalPreviewImg}
+                    resizeMode="contain"
+                  />
+                ) : null}
+              </View>
+
+              <Text style={styles.modalAlgLabel}>CÔNG THỨC CHUẨN</Text>
+              <View style={styles.modalAlgBox}>
+                <Text style={styles.modalAlgText}>{selected.algorithm}</Text>
+              </View>
+
+              <Pressable
+                style={[
+                  styles.modalActionBtn,
+                  learnedIds.has(selected.id) && { backgroundColor: SP.green },
+                ]}
+                onPress={() => onToggleLearned(selected.id, cat)}
+              >
+                <Check size={16} color="#ffffff" />
+                <Text style={styles.modalActionText}>
+                  {learnedIds.has(selected.id) ? 'Đã thuộc công thức này' : 'Đánh dấu đã thuộc'}
+                </Text>
+              </Pressable>
+            </Pressable>
+          ) : null}
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -173,46 +243,139 @@ const styles = StyleSheet.create({
     minHeight: 40,
   },
   searchInput: { flex: 1, fontSize: 13, color: SP.ink },
-  card: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  gridContent: {
+    paddingHorizontal: 14,
+    paddingBottom: 20,
     gap: 10,
+  },
+  gridRow: {
+    gap: 10,
+  },
+  tile: {
+    flex: 1,
+    maxWidth: '32%',
     backgroundColor: SP.surface,
     borderWidth: 1,
     borderColor: SP.border,
-    borderRadius: 15,
-    padding: 11,
+    borderRadius: 18,
+    paddingTop: 12,
+    paddingBottom: 10,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
   },
-  codeBox: {
-    width: 44,
-    height: 44,
-    borderRadius: 11,
-    backgroundColor: SP.ink,
+  tileLearned: {
+    borderColor: SP.greenBorder,
+    backgroundColor: '#f7fef9',
+  },
+  learnedDot: {
+    position: 'absolute',
+    top: 7,
+    right: 7,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: SP.green,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  codeText: { fontFamily: SP.mono, fontSize: 12, fontWeight: '800', color: SP.yellow },
-  groupText: { fontSize: 10.5, fontWeight: '700', color: SP.muted },
-  algText: {
+  tileImgWrap: {
+    width: 78,
+    height: 78,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+  },
+  tileImg: { width: 74, height: 74 },
+  fallbackCode: { fontFamily: SP.mono, fontSize: 14, fontWeight: '800', color: SP.ink },
+  tileCode: {
     fontFamily: SP.mono,
     fontSize: 12.5,
-    fontWeight: '700',
+    fontWeight: '800',
     color: SP.ink,
-    marginTop: 2,
-    lineHeight: 18,
   },
-  learnBtn: {
+  codePill: {
+    backgroundColor: SP.ink,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  codePillText: { fontFamily: SP.mono, fontSize: 12.5, fontWeight: '800', color: SP.yellow },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(17, 18, 20, 0.48)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: SP.surface,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: SP.border,
+    padding: 18,
+  },
+  modalHead: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 9,
-    minHeight: 32,
-    borderRadius: 9,
-    backgroundColor: SP.bg,
-    borderWidth: 1,
-    borderColor: SP.borderStrong,
+    justifyContent: 'space-between',
+    marginBottom: 6,
   },
-  learnBtnOn: { backgroundColor: SP.greenSoft, borderColor: SP.greenBorder },
-  learnText: { fontSize: 11, fontWeight: '800', color: SP.muted },
-  learnTextOn: { color: SP.green },
+  modalCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: SP.bg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalGroup: { fontSize: 12.5, fontWeight: '600', color: SP.muted, marginBottom: 14 },
+  modalPreviewWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: SP.bg,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: SP.border,
+    paddingVertical: 18,
+    marginBottom: 12,
+  },
+  modalPreviewImg: { width: 168, height: 168 },
+  modalAlgLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: SP.muted,
+    letterSpacing: 0.6,
+    marginBottom: 6,
+    textAlign: 'center',
+  },
+  modalAlgBox: {
+    backgroundColor: SP.bg,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: SP.border,
+    padding: 14,
+    marginBottom: 14,
+  },
+  modalAlgText: {
+    fontFamily: SP.mono,
+    fontSize: 16.5,
+    fontWeight: '800',
+    color: SP.ink,
+    textAlign: 'center',
+    lineHeight: 25,
+  },
+  modalActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: SP.blue,
+    minHeight: 44,
+    borderRadius: 12,
+  },
+  modalActionText: { fontSize: 14, fontWeight: '800', color: '#ffffff' },
 });
