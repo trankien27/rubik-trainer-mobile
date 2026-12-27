@@ -1,5 +1,4 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Platform } from 'react-native';
 import type {
   AlgPracticeStateResponse,
   AuthResponse,
@@ -15,36 +14,20 @@ import type {
 
 const TOKEN_KEY = 'rt_mobile_token';
 const REFRESH_KEY = 'rt_mobile_refresh_token';
-const API_URL_KEY = 'rt_mobile_api_url';
 
-const DEFAULT_API_URL =
-  process.env.EXPO_PUBLIC_API_URL ||
-  (Platform.OS === 'android' ? 'http://10.0.2.2:5162' : 'http://localhost:5162');
+export const API_BASE_URL = 'https://rubik-trainer-be.fly.dev';
 
-let cachedApiBase = DEFAULT_API_URL;
 let cachedToken: string | null = null;
 let cachedRefresh: string | null = null;
 
-export async function initApiStorage(): Promise<{ apiUrl: string; hasToken: boolean }> {
-  const [url, token, refresh] = await Promise.all([
-    AsyncStorage.getItem(API_URL_KEY),
+export async function initApiStorage(): Promise<{ hasToken: boolean }> {
+  const [token, refresh] = await Promise.all([
     AsyncStorage.getItem(TOKEN_KEY),
     AsyncStorage.getItem(REFRESH_KEY),
   ]);
-  if (url) cachedApiBase = url.replace(/\/+$/, '');
   cachedToken = token;
   cachedRefresh = refresh;
-  return { apiUrl: cachedApiBase, hasToken: Boolean(token || refresh) };
-}
-
-export function getApiBaseUrl(): string {
-  return cachedApiBase;
-}
-
-export async function setApiBaseUrl(url: string): Promise<void> {
-  const clean = url.trim().replace(/\/+$/, '') || DEFAULT_API_URL;
-  cachedApiBase = clean;
-  await AsyncStorage.setItem(API_URL_KEY, clean);
+  return { hasToken: Boolean(token || refresh) };
 }
 
 export function getStoredToken(): string | null {
@@ -69,7 +52,7 @@ export async function clearAuthTokens(): Promise<void> {
 async function refreshAccessToken(): Promise<string | null> {
   if (!cachedRefresh) return null;
   try {
-    const res = await fetch(`${cachedApiBase}/api/auth/refresh`, {
+    const res = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refreshToken: cachedRefresh }),
@@ -94,7 +77,7 @@ async function request<T>(path: string, options: RequestInit = {}, allowRetry = 
   };
   if (cachedToken) headers.Authorization = `Bearer ${cachedToken}`;
 
-  const res = await fetch(`${cachedApiBase}${path}`, { ...options, headers });
+  const res = await fetch(`${API_BASE_URL}${path}`, { ...options, headers });
 
   if (res.status === 401 && allowRetry && cachedRefresh && !path.startsWith('/api/auth/')) {
     const nextToken = await refreshAccessToken();

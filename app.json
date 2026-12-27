@@ -2,22 +2,29 @@
   "expo": {
     "name": "RubikTrainer",
     "slug": "rubik-trainer-mobile",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
-    "splash": {
-      "backgroundColor": "#f8f8f6"
-    },
+    "plugins": [
+      "./plugins/withCleartextTraffic"
+    ],
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.rubiktrainer.mobile",
-      "buildNumber": "1"
+      "buildNumber": "2",
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        }
+      }
     },
     "android": {
       "package": "com.rubiktrainer.mobile",
-      "versionCode": 1,
-      "permissions": ["android.permission.REQUEST_INSTALL_PACKAGES"],
+      "versionCode": 2,
+      "permissions": [
+        "android.permission.REQUEST_INSTALL_PACKAGES"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#f8f8f6",
         "foregroundImage": "./assets/android-icon-foreground.png",

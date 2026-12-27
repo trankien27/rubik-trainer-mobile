@@ -10,8 +10,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { ArrowLeft, Download, LogOut, Server } from 'lucide-react-native';
-import { api, getApiBaseUrl, setApiBaseUrl, setAuthTokens } from '../lib/api';
+import { ArrowLeft, Download, LogOut } from 'lucide-react-native';
+import { api, setAuthTokens } from '../lib/api';
 import { getCurrentAppVersion } from '../lib/appUpdater';
 import { SP } from '../theme/stackmatPure';
 import type { UserDto } from '../types/api';
@@ -45,7 +45,6 @@ export function ProfileSettingsScreen({
   onCheckUpdate,
   onBack,
 }: ProfileSettingsScreenProps) {
-  const [apiUrl, setApiUrlState] = useState(getApiBaseUrl());
   const [emailOrUsername, setEmailOrUsername] = useState('');
   const [password, setPassword] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
@@ -68,11 +67,6 @@ export function ProfileSettingsScreen({
     } finally {
       setAuthLoading(false);
     }
-  };
-
-  const handleSaveApi = async () => {
-    await setApiBaseUrl(apiUrl);
-    Alert.alert('Đã lưu', `Backend URL: ${getApiBaseUrl()}`);
   };
 
   const handleManualUpdate = async () => {
@@ -168,28 +162,6 @@ export function ProfileSettingsScreen({
               <Text style={styles.toggleSub}>Làm mờ thanh điều hướng để tập trung tối đa</Text>
             </View>
             <Switch value={hideHudRunning} onValueChange={onToggleHideHud} />
-          </View>
-        </View>
-
-        {/* Backend Server URL */}
-        <View style={styles.card}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 }}>
-            <Server size={14} color={SP.muted} />
-            <Text style={[styles.sectionLabel, { marginBottom: 0 }]}>MÁY CHỦ BACKEND</Text>
-          </View>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <TextInput
-              style={[styles.input, { flex: 1, fontFamily: SP.mono, fontSize: 12 }]}
-              value={apiUrl}
-              onChangeText={setApiUrlState}
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder="http://192.168.1.x:5162"
-              placeholderTextColor={SP.muted}
-            />
-            <Pressable style={styles.saveBtn} onPress={handleSaveApi}>
-              <Text style={styles.saveBtnText}>Lưu</Text>
-            </Pressable>
           </View>
         </View>
 
