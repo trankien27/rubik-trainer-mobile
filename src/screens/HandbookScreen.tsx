@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Check, Play, RotateCcw, Search, X } from 'lucide-react-native';
+import { CfopSplitPanel } from '../components/CfopSplitPanel';
 import { CFOP_HANDBOOK, type CfopCase, type CfopCategoryKey } from '../data/cfopHandbook';
 import { CFOP_IMAGES } from '../data/cfopImages';
 import { useMobileWcaTimer } from '../hooks/useMobileWcaTimer';
@@ -37,6 +38,7 @@ export function HandbookScreen({
   onToggleLearned,
 }: HandbookScreenProps) {
   const t = useTheme();
+  const [subMode, setSubMode] = useState<'handbook' | 'splits'>('handbook');
   const [cat, setCat] = useState<CfopCategoryKey>('pll');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<FlatCase | null>(null);
@@ -120,22 +122,52 @@ export function HandbookScreen({
   return (
     <View style={styles.root}>
       <View style={styles.topBar}>
-        <Text style={[styles.title, { color: t.ink }]}>Cẩm nang CFOP</Text>
-        <View
-          style={[
-            styles.progressBadge,
-            { backgroundColor: t.greenSoft, borderColor: t.greenBorder },
-          ]}
-        >
-          <Text style={[styles.progressText, { color: t.green }]}>
-            {learnedCount}/{allCases.length} đã thuộc
-          </Text>
+        <Text style={[styles.title, { color: t.ink }]}>
+          {subMode === 'handbook' ? 'Cẩm nang CFOP' : 'Đo 4 pha CFOP'}
+        </Text>
+        <View style={[styles.seg, { backgroundColor: t.segmentBg, padding: 2 }]}>
+          <Pressable
+            style={[
+              styles.segBtn,
+              { paddingHorizontal: 10, paddingVertical: 5 },
+              subMode === 'handbook' && { backgroundColor: t.surface },
+            ]}
+            onPress={() => setSubMode('handbook')}
+          >
+            <Text style={[styles.segText, { fontSize: 11, color: subMode === 'handbook' ? t.ink : t.muted }]}>
+              Công thức
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[
+              styles.segBtn,
+              { paddingHorizontal: 10, paddingVertical: 5 },
+              subMode === 'splits' && { backgroundColor: t.surface },
+            ]}
+            onPress={() => setSubMode('splits')}
+          >
+            <Text style={[styles.segText, { fontSize: 11, color: subMode === 'splits' ? t.ink : t.muted }]}>
+              Đo 4 pha
+            </Text>
+          </Pressable>
         </View>
       </View>
 
-      {/* Category Segmented Control */}
-      <View style={styles.segWrap}>
-        <View style={[styles.seg, { backgroundColor: t.segmentBg }]}>
+      {subMode === 'splits' ? (
+        <CfopSplitPanel hapticEnabled={hapticEnabled} />
+      ) : (
+        <>
+          {/* Category Segmented Control */}
+          <View style={styles.segWrap}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: t.muted }}>
+                Tiến độ {cat.toUpperCase()}
+              </Text>
+              <Text style={{ fontSize: 11.5, fontWeight: '800', color: t.green }}>
+                {learnedCount}/{allCases.length} đã thuộc
+              </Text>
+            </View>
+            <View style={[styles.seg, { backgroundColor: t.segmentBg }]}>
           {(
             [
               { key: 'pll', label: 'PLL (21)' },
@@ -216,6 +248,8 @@ export function HandbookScreen({
           );
         }}
       />
+        </>
+      )}
 
       {/* Enlarged Case Preview + Algorithm + Practice Timer Modal */}
       <Modal

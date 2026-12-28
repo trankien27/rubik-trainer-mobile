@@ -1,3 +1,8 @@
+## v1.2.0
+- Thêm tab luyện tập riêng "Đo 4 pha CFOP" (Cross → F2L → OLL → PLL) trong mục CFOP, tách biệt hoàn toàn không tính vào BXH.
+- Phân tích tỷ trọng màu 4 pha so với tỷ lệ vàng CFOP (12% / 50% / 16.5% / 21.5%), tự chỉ ra điểm nghẽn mất nhiều thời gian nhất & gợi ý luyện tập.
+- Tính Kỷ lục tiềm năng (Potential PB = Best Cross + Best F2L + Best OLL + Best PLL) kèm lịch sử đo lưu riêng trên máy.
+
 ## v1.1.2
 - Giữ nguyên tiến độ Daily Ao5 đang giải dở khi chuyển tab hoặc thoát app vào lại (không còn bị reset về 0/5).
 - Đồng bộ chuẩn ngày Daily Ao5 theo giờ Việt Nam (UTC+7) khớp tuyệt đối với máy chủ.
