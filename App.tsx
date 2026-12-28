@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, AppState, StyleSheet, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import NetInfo from '@react-native-community/netinfo';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { BottomDock, type TabKey } from './src/components/BottomDock';
@@ -16,6 +17,13 @@ import {
   type ReleaseInfo,
 } from './src/lib/appUpdater';
 import { generateScramble3x3 } from './src/lib/cubeEngine';
+import {
+  clearSyncQueue,
+  enqueueSyncOp,
+  flushSyncQueue,
+  getPendingSyncCount,
+  offlineCache,
+} from './src/lib/offlineSync';
 import { DailyScreen } from './src/screens/DailyScreen';
 import { HandbookScreen } from './src/screens/HandbookScreen';
 import { LeaderboardScreen } from './src/screens/LeaderboardScreen';
@@ -32,7 +40,6 @@ import type {
   UserDto,
 } from './src/types/api';
 
-const GUEST_SOLVES_KEY = 'rt_mobile_guest_solves';
 const LEARNED_CFOP_KEY = 'rt_mobile_learned_cfop';
 const SETTINGS_KEY = 'rt_mobile_settings';
 
@@ -40,6 +47,12 @@ function AppShell() {
   const [activeTab, setActiveTab] = useState<TabKey>('timer');
   const [showProfile, setShowProfile] = useState(false);
   const [timerRunning, setTimerRunning] = useState(false);
+
+  // Connectivity & Sync state
+  const [isOnline, setIsOnline] = useState(true);
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const isOnlineRef = useRef(true);
 
   // User & Session state
   const [user, setUser] = useState<UserDto | null>(null);
@@ -49,6 +62,11 @@ function AppShell() {
   const [stats, setStats] = useState<SessionStatsDto>(EMPTY_STATS);
   const [dailySolves, setDailySolves] = useState<DailySolveItemDto[]>([]);
   const [learnedIds, setLearnedIds] = useState<Set<string>>(new Set());
+
+  const userRef = useRef<UserDto | null>(null);
+  const sessionRef = useRef<SessionDto | null>(null);
+  userRef.current = user;
+  sessionRef.current = session;
 
   // Timer Settings
   const [inspectionEnabled, setInspectionEnabled] = useState(true);
@@ -82,7 +100,6 @@ function AppShell() {
     setShowUpdatePrompt(false);
 
     if (!updateRelease.apkUrl) {
-      // No APK asset attached yet -> show install modal which opens release page
       setShowInstallPrompt(true);
       return;
     }
@@ -116,67 +133,162 @@ function AppShell() {
       const sessions = await api.getSessions();
       const active = sessions.find((s) => s.isDefault) ?? sessions[0] ?? null;
       setSession(active);
+      void offlineCache.setSession(active);
       if (active) {
         const res = await api.getSessionSolves(active.id);
         setSolves(res.solves);
         setStats(res.stats);
+        void offlineCache.setSolves(res.solves);
       }
       const algState = await api.getAlgPracticeState();
-      setLearnedIds(new Set(algState.learnedCaseIds));
+      const serverLearned = new Set(algState.learnedCaseIds);
+      setLearnedIds(serverLearned);
+      AsyncStorage.setItem(LEARNED_CFOP_KEY, JSON.stringify(Array.from(serverLearned))).catch(
+        () => {}
+      );
     } catch {
-      // keep local state if offline
+      // Offline: keep cached data untouched
     }
   }, []);
 
-  // Bootstrap storage, auth, and GitHub update check on app launch
+  const triggerSync = useCallback(
+    async (manual = false) => {
+      if (!userRef.current) {
+        if (manual) {
+          Alert.alert('Chưa đăng nhập', 'Đăng nhập tài khoản để đồng bộ dữ liệu lên máy chủ.');
+        }
+        return;
+      }
+      if (!isOnlineRef.current) {
+        if (manual) {
+          Alert.alert('Đang ngoại tuyến', 'Dữ liệu đã được lưu an toàn và sẽ tự đồng bộ khi có mạng.');
+        }
+        return;
+      }
+
+      setIsSyncing(true);
+      try {
+        const { synced, remaining } = await flushSyncQueue(sessionRef.current?.id ?? null);
+        setPendingSyncCount(remaining);
+        if (synced > 0) {
+          await loadUserWorkspace();
+        }
+        if (manual) {
+          Alert.alert(
+            'Đồng bộ hoàn tất',
+            synced > 0
+              ? `Đã đẩy ${synced} mục ngoại tuyến lên máy chủ.`
+              : remaining > 0
+                ? `Còn ${remaining} mục chờ mạng ổn định.`
+                : 'Tất cả dữ liệu đã được đồng bộ mới nhất.'
+          );
+        }
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [loadUserWorkspace]
+  );
+
+  // Listen to network reconnect + app foreground to auto-sync offline queue
+  useEffect(() => {
+    const unsubNet = NetInfo.addEventListener((net) => {
+      const online = Boolean(net.isConnected && net.isInternetReachable !== false);
+      const wasOffline = !isOnlineRef.current;
+      isOnlineRef.current = online;
+      setIsOnline(online);
+      if (online && wasOffline) {
+        void triggerSync(false);
+        void runUpdateCheck(false);
+      }
+    });
+
+    const subAppState = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && isOnlineRef.current) {
+        void triggerSync(false);
+      }
+    });
+
+    return () => {
+      unsubNet();
+      subAppState.remove();
+    };
+  }, [runUpdateCheck, triggerSync]);
+
+  // Bootstrap: hydrate offline cache FIRST (instant 0ms UI), then sync online if connected
   useEffect(() => {
     let alive = true;
     (async () => {
       const { hasToken } = await initApiStorage();
 
-      // Load local settings & guest data
-      const [rawSettings, rawSolves, rawLearned] = await Promise.all([
-        AsyncStorage.getItem(SETTINGS_KEY),
-        AsyncStorage.getItem(GUEST_SOLVES_KEY),
-        AsyncStorage.getItem(LEARNED_CFOP_KEY),
-      ]);
+      const [rawSettings, rawLearned, cachedUser, cachedSession, cachedSolves, pendingCount] =
+        await Promise.all([
+          AsyncStorage.getItem(SETTINGS_KEY),
+          AsyncStorage.getItem(LEARNED_CFOP_KEY),
+          offlineCache.getUser(),
+          offlineCache.getSession(),
+          offlineCache.getSolves(),
+          getPendingSyncCount(),
+        ]);
 
-      if (alive && rawSettings) {
+      if (!alive) return;
+
+      setPendingSyncCount(pendingCount);
+
+      if (rawSettings) {
         try {
           const parsed = JSON.parse(rawSettings);
-          if (typeof parsed.inspectionEnabled === 'boolean') setInspectionEnabled(parsed.inspectionEnabled);
+          if (typeof parsed.inspectionEnabled === 'boolean')
+            setInspectionEnabled(parsed.inspectionEnabled);
           if (typeof parsed.hapticEnabled === 'boolean') setHapticEnabled(parsed.hapticEnabled);
           if (typeof parsed.hideHudRunning === 'boolean') setHideHudRunning(parsed.hideHudRunning);
         } catch {}
       }
 
-      if (alive && rawLearned) {
+      if (rawLearned) {
         try {
           setLearnedIds(new Set(JSON.parse(rawLearned)));
         } catch {}
       }
 
-      if (hasToken) {
+      if (cachedUser && hasToken) {
+        setUser(cachedUser);
+        userRef.current = cachedUser;
+      }
+      if (cachedSession) {
+        setSession(cachedSession);
+        sessionRef.current = cachedSession;
+      }
+      if (cachedSolves && cachedSolves.length > 0) {
+        const recomputed = recomputeSolves(cachedSolves);
+        setSolves(recomputed.solves);
+        setStats(recomputed.stats);
+      }
+
+      // Check current network state
+      const net = await NetInfo.fetch();
+      const online = Boolean(net.isConnected && net.isInternetReachable !== false);
+      isOnlineRef.current = online;
+      if (alive) setIsOnline(online);
+
+      if (online && hasToken) {
         try {
           const me = await api.me();
           if (alive) {
             setUser(me);
+            userRef.current = me;
+            void offlineCache.setUser(me);
+            await flushSyncQueue(cachedSession?.id ?? null);
+            const rem = await getPendingSyncCount();
+            setPendingSyncCount(rem);
             await loadUserWorkspace();
           }
         } catch {
-          // fallback to guest data below
+          // Offline / cold-start timeout -> keep cached workspace working smoothly
         }
-      } else if (alive && rawSolves) {
-        try {
-          const list = JSON.parse(rawSolves) as SolveDto[];
-          const recomputed = recomputeSolves(list);
-          setSolves(recomputed.solves);
-          setStats(recomputed.stats);
-        } catch {}
       }
 
-      // Check GitHub Release automatically on launch
-      if (alive) {
+      if (alive && online) {
         void runUpdateCheck(false);
       }
     })();
@@ -199,28 +311,12 @@ function AppShell() {
       const usedScramble = scramble;
       setScramble(generateScramble3x3());
 
-      if (user && session) {
-        try {
-          await api.createSolve({
-            sessionId: session.id,
-            rawMs,
-            penalty,
-            scramble: usedScramble,
-            inspectionMs,
-          });
-          const res = await api.getSessionSolves(session.id);
-          setSolves(res.solves);
-          setStats(res.stats);
-          return;
-        } catch {
-          // fall through to local save if network dropped
-        }
-      }
-
+      // Optimistic local save first so UI responds in 0ms even offline
+      const localId = `local-${Date.now()}`;
       const eff = penalty === 'DNF' ? null : penalty === 'PLUS2' ? rawMs + 2000 : rawMs;
-      const newSolve: SolveDto = {
-        id: `local-${Date.now()}`,
-        sessionId: 'guest',
+      const localSolve: SolveDto = {
+        id: localId,
+        sessionId: session?.id || 'guest',
         eventType: '333',
         rawMs,
         penalty,
@@ -233,10 +329,42 @@ function AppShell() {
         createdAt: new Date().toISOString(),
         inspectionMs,
       };
-      const recomputed = recomputeSolves([newSolve, ...solves]);
-      setSolves(recomputed.solves);
-      setStats(recomputed.stats);
-      AsyncStorage.setItem(GUEST_SOLVES_KEY, JSON.stringify(recomputed.solves)).catch(() => {});
+      const optimistic = recomputeSolves([localSolve, ...solves]);
+      setSolves(optimistic.solves);
+      setStats(optimistic.stats);
+      void offlineCache.setSolves(optimistic.solves);
+
+      if (user) {
+        if (isOnlineRef.current && session) {
+          try {
+            await api.createSolve({
+              sessionId: session.id,
+              rawMs,
+              penalty,
+              scramble: usedScramble,
+              inspectionMs,
+            });
+            const res = await api.getSessionSolves(session.id);
+            setSolves(res.solves);
+            setStats(res.stats);
+            void offlineCache.setSolves(res.solves);
+            return;
+          } catch {
+            // Network dropped -> queue for auto-sync
+          }
+        }
+
+        const count = await enqueueSyncOp({
+          type: 'create_solve',
+          localId,
+          sessionId: session?.id ?? null,
+          rawMs,
+          penalty,
+          scramble: usedScramble,
+          inspectionMs,
+        });
+        setPendingSyncCount(count);
+      }
     },
     [scramble, session, solves, user]
   );
@@ -246,41 +374,59 @@ function AppShell() {
       const latest = solves[0];
       if (!latest) return;
 
-      if (user && session && !latest.id.startsWith('local-')) {
-        try {
-          await api.updateSolve(latest.id, { penalty });
-          const res = await api.getSessionSolves(session.id);
-          setSolves(res.solves);
-          setStats(res.stats);
-          return;
-        } catch {}
-      }
-
       const updated = solves.map((s, i) => (i === 0 ? { ...s, penalty } : s));
       const recomputed = recomputeSolves(updated);
       setSolves(recomputed.solves);
       setStats(recomputed.stats);
-      AsyncStorage.setItem(GUEST_SOLVES_KEY, JSON.stringify(recomputed.solves)).catch(() => {});
+      void offlineCache.setSolves(recomputed.solves);
+
+      if (user) {
+        if (isOnlineRef.current && session && !latest.id.startsWith('local-')) {
+          try {
+            await api.updateSolve(latest.id, { penalty });
+            const res = await api.getSessionSolves(session.id);
+            setSolves(res.solves);
+            setStats(res.stats);
+            void offlineCache.setSolves(res.solves);
+            return;
+          } catch {}
+        }
+        const count = await enqueueSyncOp({
+          type: 'update_solve',
+          solveId: latest.id,
+          penalty,
+        });
+        setPendingSyncCount(count);
+      }
     },
     [session, solves, user]
   );
 
   const handleDeleteSolve = useCallback(
     async (solveId: string) => {
-      if (user && session && !solveId.startsWith('local-')) {
-        try {
-          await api.deleteSolve(solveId);
-          const res = await api.getSessionSolves(session.id);
-          setSolves(res.solves);
-          setStats(res.stats);
-          return;
-        } catch {}
-      }
       const next = solves.filter((s) => s.id !== solveId);
       const recomputed = recomputeSolves(next);
       setSolves(recomputed.solves);
       setStats(recomputed.stats);
-      AsyncStorage.setItem(GUEST_SOLVES_KEY, JSON.stringify(recomputed.solves)).catch(() => {});
+      void offlineCache.setSolves(recomputed.solves);
+
+      if (user) {
+        if (isOnlineRef.current && session && !solveId.startsWith('local-')) {
+          try {
+            await api.deleteSolve(solveId);
+            const res = await api.getSessionSolves(session.id);
+            setSolves(res.solves);
+            setStats(res.stats);
+            void offlineCache.setSolves(res.solves);
+            return;
+          } catch {}
+        }
+        const count = await enqueueSyncOp({
+          type: 'delete_solve',
+          solveId,
+        });
+        setPendingSyncCount(count);
+      }
     },
     [session, solves, user]
   );
@@ -293,8 +439,26 @@ function AppShell() {
         if (willLearn) next.add(caseId);
         else next.delete(caseId);
         AsyncStorage.setItem(LEARNED_CFOP_KEY, JSON.stringify(Array.from(next))).catch(() => {});
+
         if (user) {
-          api.setAlgLearned(caseId, { category, learned: willLearn }).catch(() => {});
+          if (isOnlineRef.current) {
+            api.setAlgLearned(caseId, { category, learned: willLearn }).catch(async () => {
+              const c = await enqueueSyncOp({
+                type: 'set_alg_learned',
+                caseId,
+                category,
+                learned: willLearn,
+              });
+              setPendingSyncCount(c);
+            });
+          } else {
+            void enqueueSyncOp({
+              type: 'set_alg_learned',
+              caseId,
+              category,
+              learned: willLearn,
+            }).then(setPendingSyncCount);
+          }
         }
         return next;
       });
@@ -307,8 +471,12 @@ function AppShell() {
       await api.logout();
     } catch {}
     await clearAuthTokens();
+    await clearSyncQueue();
+    await offlineCache.setUser(null);
+    await offlineCache.setSession(null);
     setUser(null);
     setSession(null);
+    setPendingSyncCount(0);
     Alert.alert('Đã đăng xuất', 'Bạn đang ở chế độ luyện tập ngoại tuyến.');
   };
 
@@ -321,6 +489,9 @@ function AppShell() {
           <ProfileSettingsScreen
             user={user}
             totalSolves={stats.totalSolves}
+            isOnline={isOnline}
+            pendingSyncCount={pendingSyncCount}
+            isSyncing={isSyncing}
             inspectionEnabled={inspectionEnabled}
             hapticEnabled={hapticEnabled}
             hideHudRunning={hideHudRunning}
@@ -338,9 +509,13 @@ function AppShell() {
             }}
             onAuthSuccess={(u) => {
               setUser(u);
+              userRef.current = u;
+              void offlineCache.setUser(u);
+              void triggerSync(false);
               void loadUserWorkspace();
             }}
             onLogout={handleLogout}
+            onSyncNow={() => triggerSync(true)}
             onCheckUpdate={() => runUpdateCheck(true)}
             onBack={() => setShowProfile(false)}
           />
@@ -365,10 +540,12 @@ function AppShell() {
         ) : activeTab === 'daily' ? (
           <DailyScreen
             isLoggedIn={Boolean(user)}
+            isOnline={isOnline}
             inspectionEnabled={inspectionEnabled}
             hapticEnabled={hapticEnabled}
             solves={dailySolves}
             onSolvesChange={setDailySolves}
+            onQueueUpdated={setPendingSyncCount}
             onOpenLeaderboard={() => setActiveTab('rank')}
             onOpenLogin={() => setShowProfile(true)}
           />

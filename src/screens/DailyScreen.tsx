@@ -12,15 +12,18 @@ import { useMobileWcaTimer } from '../hooks/useMobileWcaTimer';
 import { api } from '../lib/api';
 import { evaluateWcaAo5, formatAo5Value } from '../lib/ao5Utils';
 import { formatMs, formatSolveDisplay, generateScramble3x3 } from '../lib/cubeEngine';
+import { enqueueSyncOp, offlineCache } from '../lib/offlineSync';
 import { SP } from '../theme/stackmatPure';
 import type { DailyChallengeStateDto, DailySolveItemDto, SolvePenalty } from '../types/api';
 
 interface DailyScreenProps {
   isLoggedIn: boolean;
+  isOnline: boolean;
   inspectionEnabled: boolean;
   hapticEnabled: boolean;
   solves: DailySolveItemDto[];
   onSolvesChange: (next: DailySolveItemDto[]) => void;
+  onQueueUpdated: (count: number) => void;
   onOpenLeaderboard: () => void;
   onOpenLogin: () => void;
 }
@@ -35,27 +38,53 @@ const FALLBACK_SCRAMBLES = [
 
 export function DailyScreen({
   isLoggedIn,
+  isOnline,
   inspectionEnabled,
   hapticEnabled,
   solves,
   onSolvesChange,
+  onQueueUpdated,
   onOpenLeaderboard,
   onOpenLogin,
 }: DailyScreenProps) {
   const [remote, setRemote] = useState<DailyChallengeStateDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [queuedOffline, setQueuedOffline] = useState(false);
+
+  const todayKey = remote?.dateKey || new Date().toISOString().slice(0, 10);
 
   const loadDaily = useCallback(async () => {
     setLoading(true);
+    // Hydrate cached daily state & progress first for instant offline use
+    const [cachedDaily, cachedProg] = await Promise.all([
+      offlineCache.getDailyState(),
+      offlineCache.getDailyProgress(),
+    ]);
+    const localToday = new Date().toISOString().slice(0, 10);
+    if (cachedDaily && cachedDaily.dateKey === localToday) {
+      setRemote(cachedDaily);
+    }
+    if (cachedProg && cachedProg.dateKey === localToday && cachedProg.solves.length > 0) {
+      onSolvesChange(cachedProg.solves);
+      if (cachedProg.pendingSubmit) setQueuedOffline(true);
+    }
+
     try {
       const res = await api.getDailyChallenge();
       setRemote(res);
+      void offlineCache.setDailyState(res);
       if (res.mySolves && res.mySolves.length === 5) {
         onSolvesChange(res.mySolves);
+        setQueuedOffline(false);
+        void offlineCache.setDailyProgress({
+          dateKey: res.dateKey,
+          solves: res.mySolves,
+          pendingSubmit: false,
+        });
       }
     } catch {
-      // Offline fallback: keep local daily scrambles
+      // Offline: keep cached daily scrambles & progress
     } finally {
       setLoading(false);
     }
@@ -89,7 +118,9 @@ export function DailyScreen({
     onFinish: (rawMs, penalty) => {
       const eff = penalty === 'DNF' ? null : penalty === 'PLUS2' ? rawMs + 2000 : rawMs;
       if (solves.length < 5) {
-        onSolvesChange([...solves, { rawMs, penalty, effectiveMs: eff }]);
+        const next = [...solves, { rawMs, penalty, effectiveMs: eff }];
+        onSolvesChange(next);
+        void offlineCache.setDailyProgress({ dateKey: todayKey, solves: next });
       }
     },
   });
@@ -103,6 +134,7 @@ export function DailyScreen({
       return { ...s, penalty, effectiveMs: eff };
     });
     onSolvesChange(next);
+    void offlineCache.setDailyProgress({ dateKey: todayKey, solves: next });
   };
 
   const handleSubmit = async () => {
@@ -113,13 +145,51 @@ export function DailyScreen({
       ]);
       return;
     }
+
+    if (!isOnline) {
+      const count = await enqueueSyncOp({
+        type: 'submit_daily',
+        dateKey: todayKey,
+        solves,
+      });
+      onQueueUpdated(count);
+      setQueuedOffline(true);
+      void offlineCache.setDailyProgress({
+        dateKey: todayKey,
+        solves,
+        pendingSubmit: true,
+      });
+      Alert.alert(
+        'Đã lưu ngoại tuyến',
+        'Kết quả Daily Ao5 đã được đưa vào hàng đợi và sẽ tự động nộp lên BXH ngay khi có mạng!'
+      );
+      return;
+    }
+
     setSubmitting(true);
     try {
       const updated = await api.submitDailyChallenge(solves);
       setRemote(updated);
+      setQueuedOffline(false);
+      void offlineCache.setDailyState(updated);
+      void offlineCache.setDailyProgress({
+        dateKey: updated.dateKey,
+        solves,
+        pendingSubmit: false,
+      });
       Alert.alert('Thành công', 'Đã nộp kết quả Daily Ao5 lên bảng xếp hạng hôm nay!');
-    } catch (err) {
-      Alert.alert('Lỗi nộp bài', err instanceof Error ? err.message : 'Không thể kết nối máy chủ.');
+    } catch {
+      const count = await enqueueSyncOp({
+        type: 'submit_daily',
+        dateKey: todayKey,
+        solves,
+      });
+      onQueueUpdated(count);
+      setQueuedOffline(true);
+      Alert.alert(
+        'Đã lưu vào hàng đợi đồng bộ',
+        'Kết nối tạm gián đoạn — app sẽ tự động nộp Daily Ao5 ngay khi có mạng ổn định.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -216,7 +286,9 @@ export function DailyScreen({
           {isComplete
             ? remote?.myEntry
               ? 'Đã ghi nhận kết quả trên BXH Daily hôm nay ✓'
-              : 'Ao5 chính thức · Nhấn nộp để lên BXH'
+              : queuedOffline
+                ? 'Đã lưu ngoại tuyến · Sẽ tự động nộp khi có mạng'
+                : 'Ao5 chính thức · Nhấn nộp để lên BXH'
             : `Nhấn giữ 0.3s để giải lượt Daily #${currentIdx + 1}`}
         </Text>
 

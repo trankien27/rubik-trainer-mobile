@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { ArrowLeft, Download, LogOut } from 'lucide-react-native';
+import { ArrowLeft, Cloud, CloudOff, Download, LogOut, RefreshCw } from 'lucide-react-native';
 import { api, setAuthTokens } from '../lib/api';
 import { getCurrentAppVersion } from '../lib/appUpdater';
 import { SP } from '../theme/stackmatPure';
@@ -19,6 +19,9 @@ import type { UserDto } from '../types/api';
 interface ProfileSettingsScreenProps {
   user: UserDto | null;
   totalSolves: number;
+  isOnline: boolean;
+  pendingSyncCount: number;
+  isSyncing: boolean;
   inspectionEnabled: boolean;
   hapticEnabled: boolean;
   hideHudRunning: boolean;
@@ -27,6 +30,7 @@ interface ProfileSettingsScreenProps {
   onToggleHideHud: (v: boolean) => void;
   onAuthSuccess: (user: UserDto) => void;
   onLogout: () => void;
+  onSyncNow: () => Promise<void>;
   onCheckUpdate: () => Promise<void>;
   onBack: () => void;
 }
@@ -34,6 +38,9 @@ interface ProfileSettingsScreenProps {
 export function ProfileSettingsScreen({
   user,
   totalSolves,
+  isOnline,
+  pendingSyncCount,
+  isSyncing,
   inspectionEnabled,
   hapticEnabled,
   hideHudRunning,
@@ -42,6 +49,7 @@ export function ProfileSettingsScreen({
   onToggleHideHud,
   onAuthSuccess,
   onLogout,
+  onSyncNow,
   onCheckUpdate,
   onBack,
 }: ProfileSettingsScreenProps) {
@@ -162,6 +170,44 @@ export function ProfileSettingsScreen({
               <Text style={styles.toggleSub}>Làm mờ thanh điều hướng để tập trung tối đa</Text>
             </View>
             <Switch value={hideHudRunning} onValueChange={onToggleHideHud} />
+          </View>
+        </View>
+
+        {/* Offline Sync Status Card */}
+        <View style={styles.card}>
+          <Text style={styles.sectionLabel}>ĐỒNG BỘ NGOẠI TUYẾN</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+              {isOnline ? (
+                <Cloud size={18} color={SP.green} />
+              ) : (
+                <CloudOff size={18} color={SP.orange} />
+              )}
+              <View style={{ flex: 1 }}>
+                <Text style={styles.toggleTitle}>
+                  {isOnline ? 'Đang trực tuyến' : 'Chế độ ngoại tuyến'}
+                </Text>
+                <Text style={styles.toggleSub}>
+                  {pendingSyncCount > 0
+                    ? `Còn ${pendingSyncCount} mục chờ tự động đồng bộ`
+                    : 'Tất cả lượt giải & CFOP đã đồng bộ ✓'}
+                </Text>
+              </View>
+            </View>
+            <Pressable
+              style={styles.updateBtn}
+              onPress={() => void onSyncNow()}
+              disabled={isSyncing}
+            >
+              {isSyncing ? (
+                <ActivityIndicator size="small" color={SP.blue} />
+              ) : (
+                <>
+                  <RefreshCw size={13} color={SP.blue} />
+                  <Text style={styles.updateBtnText}>Đồng bộ</Text>
+                </>
+              )}
+            </Pressable>
           </View>
         </View>
 

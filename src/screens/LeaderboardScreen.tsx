@@ -11,6 +11,7 @@ import {
 import { api } from '../lib/api';
 import { formatAo5Value } from '../lib/ao5Utils';
 import { formatMs } from '../lib/cubeEngine';
+import { offlineCache } from '../lib/offlineSync';
 import { SP } from '../theme/stackmatPure';
 import type { DailyLeaderboardEntryDto, GlobalLeaderboardEntryDto } from '../types/api';
 
@@ -33,39 +34,52 @@ export function LeaderboardScreen({ currentUserId }: LeaderboardScreenProps) {
   const [rows, setRows] = useState<DisplayRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [fromCache, setFromCache] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     setError(null);
+
+    const cached = await offlineCache.getLeaderboard<DisplayRow>(scope);
+    if (cached && cached.rows.length > 0 && !isRefresh) {
+      setRows(cached.rows);
+      setFromCache(true);
+      setLoading(false);
+    }
+
     try {
+      let fresh: DisplayRow[] = [];
       if (scope === 'daily') {
         const res = await api.getDailyChallenge();
-        setRows(
-          (res.leaderboard || []).map((e: DailyLeaderboardEntryDto) => ({
-            rank: e.rank,
-            userId: e.userId,
-            displayName: e.displayName,
-            timeLabel: formatAo5Value(e.ao5Ms, e.ao5Dnf),
-            sub: `Best ${formatMs(e.bestSingleMs)}s`,
-          }))
-        );
+        fresh = (res.leaderboard || []).map((e: DailyLeaderboardEntryDto) => ({
+          rank: e.rank,
+          userId: e.userId,
+          displayName: e.displayName,
+          timeLabel: formatAo5Value(e.ao5Ms, e.ao5Dnf),
+          sub: `Best ${formatMs(e.bestSingleMs)}s`,
+        }));
       } else {
         const res = await api.getGlobalLeaderboard(scope, '333');
-        setRows(
-          (res || []).map((e: GlobalLeaderboardEntryDto) => ({
-            rank: e.rank,
-            userId: e.userId,
-            displayName: e.displayName,
-            timeLabel: `${formatMs(e.timeMs)}s`,
-            sub: `${e.totalSolves} solves · ${e.soloWins}W`,
-          }))
-        );
+        fresh = (res || []).map((e: GlobalLeaderboardEntryDto) => ({
+          rank: e.rank,
+          userId: e.userId,
+          displayName: e.displayName,
+          timeLabel: `${formatMs(e.timeMs)}s`,
+          sub: `${e.totalSolves} solves · ${e.soloWins}W`,
+        }));
       }
+      setRows(fresh);
+      setFromCache(false);
+      void offlineCache.setLeaderboard(scope, fresh);
     } catch {
-      setError('Không thể kết nối máy chủ RubikTrainer. Kiểm tra API URL trong Cài đặt.');
-      setRows([]);
+      if (!cached || cached.rows.length === 0) {
+        setError('Đang ngoại tuyến và chưa có dữ liệu BXH lưu sẵn.');
+        setRows([]);
+      } else {
+        setFromCache(true);
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -81,8 +95,13 @@ export function LeaderboardScreen({ currentUserId }: LeaderboardScreenProps) {
 
   return (
     <View style={styles.root}>
-      <View style={styles.topBar}>
+      <View style={[styles.topBar, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}>
         <Text style={styles.title}>Bảng xếp hạng</Text>
+        {fromCache ? (
+          <View style={{ backgroundColor: SP.orangeSoft, borderColor: SP.orangeBorder, borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 }}>
+            <Text style={{ fontSize: 10.5, fontWeight: '800', color: SP.orange }}>Bản lưu offline</Text>
+          </View>
+        ) : null}
       </View>
 
       {/* Scope Segmented Control */}
