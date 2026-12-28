@@ -23,6 +23,7 @@ import {
   enqueueSyncOp,
   flushSyncQueue,
   getPendingSyncCount,
+  getVietnamDateKey,
   offlineCache,
 } from './src/lib/offlineSync';
 import { DailyScreen } from './src/screens/DailyScreen';
@@ -291,19 +292,35 @@ function AppShell() {
     (async () => {
       const { hasToken } = await initApiStorage();
 
-      const [rawSettings, rawLearned, cachedUser, cachedSession, cachedSolves, pendingCount] =
-        await Promise.all([
-          AsyncStorage.getItem(SETTINGS_KEY),
-          AsyncStorage.getItem(LEARNED_CFOP_KEY),
-          offlineCache.getUser(),
-          offlineCache.getSession(),
-          offlineCache.getSolves(),
-          getPendingSyncCount(),
-        ]);
+      const [
+        rawSettings,
+        rawLearned,
+        cachedUser,
+        cachedSession,
+        cachedSolves,
+        cachedDailyProg,
+        pendingCount,
+      ] = await Promise.all([
+        AsyncStorage.getItem(SETTINGS_KEY),
+        AsyncStorage.getItem(LEARNED_CFOP_KEY),
+        offlineCache.getUser(),
+        offlineCache.getSession(),
+        offlineCache.getSolves(),
+        offlineCache.getDailyProgress(),
+        getPendingSyncCount(),
+      ]);
 
       if (!alive) return;
 
       setPendingSyncCount(pendingCount);
+
+      if (
+        cachedDailyProg &&
+        cachedDailyProg.dateKey === getVietnamDateKey() &&
+        cachedDailyProg.solves.length > 0
+      ) {
+        setDailySolves(cachedDailyProg.solves);
+      }
 
       if (rawSettings) {
         try {

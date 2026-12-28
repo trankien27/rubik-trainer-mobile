@@ -17,6 +17,11 @@ const CACHE_DAILY_KEY = 'rt_mobile_cache_daily_v1';
 const CACHE_DAILY_PROGRESS_KEY = 'rt_mobile_cache_daily_progress_v1';
 const CACHE_LB_PREFIX = 'rt_mobile_cache_lb_v1_';
 
+/** Matches backend DailyChallengeController.GetTodayKey() (UTC+7 Vietnam reset at 00:00 ICT) */
+export function getVietnamDateKey(): string {
+  return new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
 export type SyncOp =
   | {
       type: 'create_solve';

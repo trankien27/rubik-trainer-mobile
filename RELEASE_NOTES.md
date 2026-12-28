@@ -1,3 +1,7 @@
+## v1.1.2
+- Giữ nguyên tiến độ Daily Ao5 đang giải dở khi chuyển tab hoặc thoát app vào lại (không còn bị reset về 0/5).
+- Đồng bộ chuẩn ngày Daily Ao5 theo giờ Việt Nam (UTC+7) khớp tuyệt đối với máy chủ.
+
 ## v1.1.1
 - Khắc phục triệt để lỗi hay bị đăng xuất trên Mobile: tự động refresh token khi gọi /api/auth/me.
 - Bổ sung khóa single-flight refresh token chống đụng độ khi nhiều request chạy song song.

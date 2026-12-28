@@ -12,7 +12,7 @@ import { useMobileWcaTimer } from '../hooks/useMobileWcaTimer';
 import { api } from '../lib/api';
 import { evaluateWcaAo5, formatAo5Value } from '../lib/ao5Utils';
 import { formatMs, formatSolveDisplay, generateScramble3x3 } from '../lib/cubeEngine';
-import { enqueueSyncOp, offlineCache } from '../lib/offlineSync';
+import { enqueueSyncOp, getVietnamDateKey, offlineCache } from '../lib/offlineSync';
 import { useTheme } from '../theme/ThemeContext';
 import type { DailyChallengeStateDto, DailySolveItemDto, SolvePenalty } from '../types/api';
 
@@ -53,20 +53,20 @@ export function DailyScreen({
   const [submitting, setSubmitting] = useState(false);
   const [queuedOffline, setQueuedOffline] = useState(false);
 
-  const todayKey = remote?.dateKey || new Date().toISOString().slice(0, 10);
+  const todayKey = remote?.dateKey || getVietnamDateKey();
 
   const loadDaily = useCallback(async () => {
     setLoading(true);
-    // Hydrate cached daily state & progress first for instant offline use
+    // Hydrate cached daily state & in-progress solves first using Vietnam UTC+7 dateKey
     const [cachedDaily, cachedProg] = await Promise.all([
       offlineCache.getDailyState(),
       offlineCache.getDailyProgress(),
     ]);
-    const localToday = new Date().toISOString().slice(0, 10);
-    if (cachedDaily && cachedDaily.dateKey === localToday) {
+    const vnToday = getVietnamDateKey();
+    if (cachedDaily && cachedDaily.dateKey === vnToday) {
       setRemote(cachedDaily);
     }
-    if (cachedProg && cachedProg.dateKey === localToday && cachedProg.solves.length > 0) {
+    if (cachedProg && cachedProg.dateKey === vnToday && cachedProg.solves.length > 0) {
       onSolvesChange(cachedProg.solves);
       if (cachedProg.pendingSubmit) setQueuedOffline(true);
     }
@@ -83,6 +83,15 @@ export function DailyScreen({
           solves: res.mySolves,
           pendingSubmit: false,
         });
+      } else if (cachedProg && cachedProg.dateKey === res.dateKey && cachedProg.solves.length > 0) {
+        // Preserve in-progress solves for today's Daily Ao5 when returning to screen/app
+        onSolvesChange(cachedProg.solves);
+        if (cachedProg.pendingSubmit) setQueuedOffline(true);
+      } else if (cachedProg && cachedProg.dateKey !== res.dateKey) {
+        // New day started -> clear yesterday's unfinished progress
+        onSolvesChange([]);
+        setQueuedOffline(false);
+        void offlineCache.setDailyProgress(null);
       }
     } catch {
       // Offline: keep cached daily scrambles & progress
@@ -197,7 +206,7 @@ export function DailyScreen({
     }
   };
 
-  const todayStr = remote?.dateKey || new Date().toISOString().slice(0, 10);
+  const todayStr = remote?.dateKey || getVietnamDateKey();
   const top2 = (remote?.leaderboard || []).slice(0, 2);
 
   const displayTime = (() => {
@@ -235,7 +244,11 @@ export function DailyScreen({
         {isComplete && !remote?.myEntry ? (
           <Pressable
             style={[styles.pill, { backgroundColor: t.surface, borderColor: t.border }]}
-            onPress={() => onSolvesChange([])}
+            onPress={() => {
+              onSolvesChange([]);
+              setQueuedOffline(false);
+              void offlineCache.setDailyProgress(null);
+            }}
           >
             <RotateCcw size={12} color={t.inkSoft} />
             <Text style={[styles.pillText, { color: t.ink }]}>Làm lại</Text>
