@@ -1,3 +1,14 @@
+## v1.1.0
+- Thêm nút "Hủy xem đề (Esc)" khi đang đếm ngược 15s Inspection ở cả màn Bấm giờ và Daily Ao5.
+- Bổ sung cảnh báo rung + màu sắc chuẩn WCA ở mốc 8 giây và 12 giây.
+- Giữ màn hình luôn sáng (Keep Awake) khi luyện tập, có công tắc bật/tắt trong Cài đặt.
+- Thêm Chế độ tối Midnight OLED (#000000) đồng bộ toàn bộ 6 màn hình.
+- Hỗ trợ chuyển đổi & tạo mới nhiều Phiên bấm giờ (Session Switcher).
+- Thêm biểu đồ xu hướng 20 lượt gần nhất + Best Ao5 / Best Ao12 / Mean trong Lịch sử.
+- Thêm mini-timer luyện bấm giờ riêng từng công thức CFOP (Best / Ao5 / Số lượt).
+- Bổ sung màn hình Đăng ký tài khoản mới (Register) ngay trên app.
+- Kết nối SignalR thật (/hubs/solo) cho Online Solo 1v1 đấu real-time chéo với bản Web.
+
 ## v1.0.5
 - Hiển thị danh sách "Có gì mới" dạng gạch đầu dòng rõ ràng ngay trong popup thông báo cập nhật.
 - Tự động đính kèm ghi chú cập nhật tiếng Việt chi tiết cho mỗi bản GitHub Release mới.

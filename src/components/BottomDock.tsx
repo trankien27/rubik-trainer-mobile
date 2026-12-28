@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { BookOpen, Calendar, Swords, Timer, Trophy } from 'lucide-react-native';
-import { SP } from '../theme/stackmatPure';
+import { useTheme } from '../theme/ThemeContext';
 
 export type TabKey = 'timer' | 'daily' | 'solo' | 'handbook' | 'rank';
 
@@ -20,21 +20,32 @@ const TABS: Array<{ key: TabKey; label: string; Icon: typeof Timer }> = [
 ];
 
 export function BottomDock({ activeTab, dailyIncomplete, onSelect }: BottomDockProps) {
+  const t = useTheme();
   return (
-    <View style={styles.dock}>
+    <View
+      style={[
+        styles.dock,
+        { backgroundColor: t.surface, borderColor: t.border },
+      ]}
+    >
       {TABS.map(({ key, label, Icon }) => {
         const active = activeTab === key;
         return (
           <Pressable
             key={key}
-            style={[styles.item, active && styles.itemActive]}
+            style={[styles.item, active && { backgroundColor: t.blueSoft }]}
             onPress={() => onSelect(key)}
             accessibilityRole="tab"
             accessibilityState={{ selected: active }}
           >
-            {key === 'daily' && dailyIncomplete ? <View style={styles.dot} /> : null}
-            <Icon size={19} color={active ? SP.blue : SP.muted} strokeWidth={2.2} />
-            <Text style={[styles.label, active && styles.labelActive]} numberOfLines={1}>
+            {key === 'daily' && dailyIncomplete ? (
+              <View style={[styles.dot, { backgroundColor: t.orange }]} />
+            ) : null}
+            <Icon size={19} color={active ? t.blue : t.muted} strokeWidth={2.2} />
+            <Text
+              style={[styles.label, { color: active ? t.blue : t.muted }]}
+              numberOfLines={1}
+            >
               {label}
             </Text>
           </Pressable>
@@ -50,13 +61,11 @@ const styles = StyleSheet.create({
     marginHorizontal: 14,
     marginBottom: 8,
     marginTop: 4,
-    backgroundColor: SP.surface,
     borderWidth: 1,
-    borderColor: SP.border,
     borderRadius: 22,
     padding: 5,
     shadowColor: '#000',
-    shadowOpacity: 0.06,
+    shadowOpacity: 0.08,
     shadowRadius: 14,
     shadowOffset: { width: 0, height: 6 },
     elevation: 4,
@@ -70,16 +79,9 @@ const styles = StyleSheet.create({
     gap: 3,
     position: 'relative',
   },
-  itemActive: {
-    backgroundColor: SP.blueSoft,
-  },
   label: {
     fontSize: 10,
     fontWeight: '700',
-    color: SP.muted,
-  },
-  labelActive: {
-    color: SP.blue,
   },
   dot: {
     position: 'absolute',
@@ -88,6 +90,5 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: SP.orange,
   },
 });

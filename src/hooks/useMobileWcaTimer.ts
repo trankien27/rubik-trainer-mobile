@@ -3,6 +3,7 @@ import * as Haptics from 'expo-haptics';
 import type { SolvePenalty } from '../types/api';
 
 export type TimerPhase = 'idle' | 'inspecting' | 'holding' | 'ready' | 'running';
+export type InspectionAlertStage = 'normal' | 'warn8' | 'warn12';
 
 interface UseMobileWcaTimerOptions {
   inspectionEnabled: boolean;
@@ -21,6 +22,7 @@ export function useMobileWcaTimer({
   const [elapsedMs, setElapsedMs] = useState(0);
   const [inspectionLeft, setInspectionLeft] = useState(15);
   const [inspectionPenalty, setInspectionPenalty] = useState<SolvePenalty>('OK');
+  const [inspectionStage, setInspectionStage] = useState<InspectionAlertStage>('normal');
 
   const phaseRef = useRef<TimerPhase>('idle');
   const startRef = useRef(0);
@@ -29,6 +31,8 @@ export function useMobileWcaTimer({
   const inspStartRef = useRef(0);
   const inspIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const inspPenaltyRef = useRef<SolvePenalty>('OK');
+  const fired8sRef = useRef(false);
+  const fired12sRef = useRef(false);
 
   const updatePhase = (next: TimerPhase) => {
     phaseRef.current = next;
@@ -60,9 +64,13 @@ export function useMobileWcaTimer({
     clearHold();
     clearInspection();
     stopRaf();
+    inspStartRef.current = 0;
     inspPenaltyRef.current = 'OK';
+    fired8sRef.current = false;
+    fired12sRef.current = false;
     setInspectionPenalty('OK');
     setInspectionLeft(15);
+    setInspectionStage('normal');
     updatePhase('idle');
   }, [clearHold, clearInspection, stopRaf]);
 
@@ -71,8 +79,11 @@ export function useMobileWcaTimer({
   const startInspection = useCallback(() => {
     inspStartRef.current = Date.now();
     inspPenaltyRef.current = 'OK';
+    fired8sRef.current = false;
+    fired12sRef.current = false;
     setInspectionPenalty('OK');
     setInspectionLeft(15);
+    setInspectionStage('normal');
     updatePhase('inspecting');
 
     clearInspection();
@@ -80,6 +91,26 @@ export function useMobileWcaTimer({
       const elapsedSec = (Date.now() - inspStartRef.current) / 1000;
       const rem = Math.ceil(15 - elapsedSec);
       setInspectionLeft(rem);
+
+      // Official WCA 8s and 12s inspection warnings
+      if (elapsedSec >= 8 && !fired8sRef.current) {
+        fired8sRef.current = true;
+        setInspectionStage('warn8');
+        if (hapticEnabled) {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+        }
+      }
+      if (elapsedSec >= 12 && !fired12sRef.current) {
+        fired12sRef.current = true;
+        setInspectionStage('warn12');
+        if (hapticEnabled) {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+          setTimeout(() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+          }, 140);
+        }
+      }
+
       if (elapsedSec >= 17) {
         inspPenaltyRef.current = 'DNF';
         setInspectionPenalty('DNF');
@@ -88,7 +119,7 @@ export function useMobileWcaTimer({
         setInspectionPenalty('PLUS2');
       }
     }, 100);
-  }, [clearInspection]);
+  }, [clearInspection, hapticEnabled]);
 
   const handlePressIn = useCallback(() => {
     if (disabled) return;
@@ -100,6 +131,7 @@ export function useMobileWcaTimer({
       const pen = inspPenaltyRef.current;
       const inspMs = inspStartRef.current > 0 ? Date.now() - inspStartRef.current : null;
       inspStartRef.current = 0;
+      setInspectionStage('normal');
       updatePhase('idle');
       if (hapticEnabled) {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
@@ -116,7 +148,6 @@ export function useMobileWcaTimer({
       return;
     }
 
-    // Either idle (no inspection) or currently inspecting -> hold to ready
     updatePhase('holding');
     clearHold();
     holdTimerRef.current = setTimeout(() => {
@@ -135,6 +166,7 @@ export function useMobileWcaTimer({
       clearInspection();
       startRef.current = Date.now();
       setElapsedMs(0);
+      setInspectionStage('normal');
       updatePhase('running');
       const tick = () => {
         if (phaseRef.current !== 'running') return;
@@ -153,6 +185,7 @@ export function useMobileWcaTimer({
     setElapsedMs,
     inspectionLeft,
     inspectionPenalty,
+    inspectionStage,
     handlePressIn,
     handlePressOut,
     reset,

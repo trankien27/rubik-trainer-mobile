@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, StyleSheet, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { BottomDock, type TabKey } from './src/components/BottomDock';
@@ -30,7 +31,7 @@ import { LeaderboardScreen } from './src/screens/LeaderboardScreen';
 import { ProfileSettingsScreen } from './src/screens/ProfileSettingsScreen';
 import { SoloScreen } from './src/screens/SoloScreen';
 import { TimerScreen } from './src/screens/TimerScreen';
-import { SP } from './src/theme/stackmatPure';
+import { DARK_THEME, LIGHT_THEME, ThemeProvider, type AppThemeMode } from './src/theme/ThemeContext';
 import type {
   DailySolveItemDto,
   SessionDto,
@@ -54,8 +55,9 @@ function AppShell() {
   const [isSyncing, setIsSyncing] = useState(false);
   const isOnlineRef = useRef(true);
 
-  // User & Session state
+  // User & Sessions state
   const [user, setUser] = useState<UserDto | null>(null);
+  const [sessions, setSessions] = useState<SessionDto[]>([]);
   const [session, setSession] = useState<SessionDto | null>(null);
   const [scramble, setScramble] = useState(() => generateScramble3x3());
   const [solves, setSolves] = useState<SolveDto[]>([]);
@@ -68,7 +70,9 @@ function AppShell() {
   userRef.current = user;
   sessionRef.current = session;
 
-  // Timer Settings
+  // Timer & Display Settings
+  const [themeMode, setThemeMode] = useState<AppThemeMode>('light');
+  const [keepAwakeEnabled, setKeepAwakeEnabled] = useState(true);
   const [inspectionEnabled, setInspectionEnabled] = useState(true);
   const [hapticEnabled, setHapticEnabled] = useState(true);
   const [hideHudRunning, setHideHudRunning] = useState(true);
@@ -82,16 +86,37 @@ function AppShell() {
   const [downloadedApkUri, setDownloadedApkUri] = useState<string | null>(null);
   const [showInstallPrompt, setShowInstallPrompt] = useState(false);
 
+  const activeTheme = themeMode === 'dark' ? DARK_THEME : LIGHT_THEME;
+
+  // Keep screen awake while enabled
+  useEffect(() => {
+    if (keepAwakeEnabled) {
+      activateKeepAwakeAsync().catch(() => {});
+    } else {
+      deactivateKeepAwake().catch(() => {});
+    }
+    return () => {
+      deactivateKeepAwake().catch(() => {});
+    };
+  }, [keepAwakeEnabled]);
+
+  const persistSettings = (next: {
+    themeMode: AppThemeMode;
+    keepAwakeEnabled: boolean;
+    inspectionEnabled: boolean;
+    hapticEnabled: boolean;
+    hideHudRunning: boolean;
+  }) => {
+    AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(next)).catch(() => {});
+  };
+
   const runUpdateCheck = useCallback(async (manual = false) => {
     const res = await checkForGitHubUpdate();
     if (res.hasUpdate && res.release) {
       setUpdateRelease(res.release);
       setShowUpdatePrompt(true);
     } else if (manual) {
-      Alert.alert(
-        'Đã là bản mới nhất',
-        `Bạn đang dùng RubikTrainer v${res.currentVersion}.`
-      );
+      Alert.alert('Đã là bản mới nhất', `Bạn đang dùng RubikTrainer v${res.currentVersion}.`);
     }
   }, []);
 
@@ -128,17 +153,32 @@ function AppShell() {
     await installDownloadedUpdate(downloadedApkUri, updateRelease.htmlUrl);
   }, [downloadedApkUri, updateRelease]);
 
+  const loadSessionSolves = useCallback(async (target: SessionDto) => {
+    setSession(target);
+    sessionRef.current = target;
+    void offlineCache.setSession(target);
+    try {
+      const res = await api.getSessionSolves(target.id);
+      setSolves(res.solves);
+      setStats(res.stats);
+      void offlineCache.setSolves(res.solves);
+    } catch {
+      // Offline: keep cached solves
+    }
+  }, []);
+
   const loadUserWorkspace = useCallback(async () => {
     try {
-      const sessions = await api.getSessions();
-      const active = sessions.find((s) => s.isDefault) ?? sessions[0] ?? null;
-      setSession(active);
-      void offlineCache.setSession(active);
+      const list = await api.getSessions();
+      setSessions(list);
+      const currentId = sessionRef.current?.id;
+      const active =
+        list.find((s) => s.id === currentId) ??
+        list.find((s) => s.isDefault) ??
+        list[0] ??
+        null;
       if (active) {
-        const res = await api.getSessionSolves(active.id);
-        setSolves(res.solves);
-        setStats(res.stats);
-        void offlineCache.setSolves(res.solves);
+        await loadSessionSolves(active);
       }
       const algState = await api.getAlgPracticeState();
       const serverLearned = new Set(algState.learnedCaseIds);
@@ -149,7 +189,36 @@ function AppShell() {
     } catch {
       // Offline: keep cached data untouched
     }
-  }, []);
+  }, [loadSessionSolves]);
+
+  const handleCreateSession = useCallback(
+    async (name: string) => {
+      if (user && isOnlineRef.current) {
+        try {
+          const created = await api.createSession(name, '333');
+          setSessions((prev) => [...prev, created]);
+          await loadSessionSolves(created);
+          return;
+        } catch {
+          Alert.alert('Lỗi', 'Không thể tạo phiên mới lúc này.');
+          return;
+        }
+      }
+      const localSess: SessionDto = {
+        id: `local-sess-${Date.now()}`,
+        name,
+        eventType: '333',
+        isDefault: false,
+        solveCount: 0,
+        createdAt: new Date().toISOString(),
+      };
+      setSessions((prev) => [...prev, localSess]);
+      setSession(localSess);
+      setSolves([]);
+      setStats(EMPTY_STATS);
+    },
+    [loadSessionSolves, user]
+  );
 
   const triggerSync = useCallback(
     async (manual = false) => {
@@ -190,7 +259,6 @@ function AppShell() {
     [loadUserWorkspace]
   );
 
-  // Listen to network reconnect + app foreground to auto-sync offline queue
   useEffect(() => {
     const unsubNet = NetInfo.addEventListener((net) => {
       const online = Boolean(net.isConnected && net.isInternetReachable !== false);
@@ -215,7 +283,6 @@ function AppShell() {
     };
   }, [runUpdateCheck, triggerSync]);
 
-  // Bootstrap: hydrate offline cache FIRST (instant 0ms UI), then sync online if connected
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -238,6 +305,10 @@ function AppShell() {
       if (rawSettings) {
         try {
           const parsed = JSON.parse(rawSettings);
+          if (parsed.themeMode === 'dark' || parsed.themeMode === 'light')
+            setThemeMode(parsed.themeMode);
+          if (typeof parsed.keepAwakeEnabled === 'boolean')
+            setKeepAwakeEnabled(parsed.keepAwakeEnabled);
           if (typeof parsed.inspectionEnabled === 'boolean')
             setInspectionEnabled(parsed.inspectionEnabled);
           if (typeof parsed.hapticEnabled === 'boolean') setHapticEnabled(parsed.hapticEnabled);
@@ -258,6 +329,7 @@ function AppShell() {
       if (cachedSession) {
         setSession(cachedSession);
         sessionRef.current = cachedSession;
+        setSessions([cachedSession]);
       }
       if (cachedSolves && cachedSolves.length > 0) {
         const recomputed = recomputeSolves(cachedSolves);
@@ -265,7 +337,6 @@ function AppShell() {
         setStats(recomputed.stats);
       }
 
-      // Check current network state
       const net = await NetInfo.fetch();
       const online = Boolean(net.isConnected && net.isInternetReachable !== false);
       isOnlineRef.current = online;
@@ -283,9 +354,7 @@ function AppShell() {
             setPendingSyncCount(rem);
             await loadUserWorkspace();
           }
-        } catch {
-          // Offline / cold-start timeout -> keep cached workspace working smoothly
-        }
+        } catch {}
       }
 
       if (alive && online) {
@@ -298,20 +367,11 @@ function AppShell() {
     };
   }, [loadUserWorkspace, runUpdateCheck]);
 
-  const persistSettings = (next: {
-    inspectionEnabled: boolean;
-    hapticEnabled: boolean;
-    hideHudRunning: boolean;
-  }) => {
-    AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(next)).catch(() => {});
-  };
-
   const handleFinishSolve = useCallback(
     async (rawMs: number, penalty: SolvePenalty, inspectionMs: number | null) => {
       const usedScramble = scramble;
       setScramble(generateScramble3x3());
 
-      // Optimistic local save first so UI responds in 0ms even offline
       const localId = `local-${Date.now()}`;
       const eff = penalty === 'DNF' ? null : penalty === 'PLUS2' ? rawMs + 2000 : rawMs;
       const localSolve: SolveDto = {
@@ -335,7 +395,7 @@ function AppShell() {
       void offlineCache.setSolves(optimistic.solves);
 
       if (user) {
-        if (isOnlineRef.current && session) {
+        if (isOnlineRef.current && session && !session.id.startsWith('local-')) {
           try {
             await api.createSolve({
               sessionId: session.id,
@@ -349,15 +409,13 @@ function AppShell() {
             setStats(res.stats);
             void offlineCache.setSolves(res.solves);
             return;
-          } catch {
-            // Network dropped -> queue for auto-sync
-          }
+          } catch {}
         }
 
         const count = await enqueueSyncOp({
           type: 'create_solve',
           localId,
-          sessionId: session?.id ?? null,
+          sessionId: session && !session.id.startsWith('local-') ? session.id : null,
           rawMs,
           penalty,
           scramble: usedScramble,
@@ -476,109 +534,164 @@ function AppShell() {
     await offlineCache.setSession(null);
     setUser(null);
     setSession(null);
+    setSessions([]);
     setPendingSyncCount(0);
     Alert.alert('Đã đăng xuất', 'Bạn đang ở chế độ luyện tập ngoại tuyến.');
   };
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
-      <StatusBar style="dark" />
+    <ThemeProvider value={activeTheme}>
+      <SafeAreaView style={[styles.safe, { backgroundColor: activeTheme.bg }]} edges={['top', 'bottom']}>
+        <StatusBar style={themeMode === 'dark' ? 'light' : 'dark'} />
 
-      <View style={styles.content}>
-        {showProfile ? (
-          <ProfileSettingsScreen
-            user={user}
-            totalSolves={stats.totalSolves}
-            isOnline={isOnline}
-            pendingSyncCount={pendingSyncCount}
-            isSyncing={isSyncing}
-            inspectionEnabled={inspectionEnabled}
-            hapticEnabled={hapticEnabled}
-            hideHudRunning={hideHudRunning}
-            onToggleInspection={(v) => {
-              setInspectionEnabled(v);
-              persistSettings({ inspectionEnabled: v, hapticEnabled, hideHudRunning });
-            }}
-            onToggleHaptic={(v) => {
-              setHapticEnabled(v);
-              persistSettings({ inspectionEnabled, hapticEnabled: v, hideHudRunning });
-            }}
-            onToggleHideHud={(v) => {
-              setHideHudRunning(v);
-              persistSettings({ inspectionEnabled, hapticEnabled, hideHudRunning: v });
-            }}
-            onAuthSuccess={(u) => {
-              setUser(u);
-              userRef.current = u;
-              void offlineCache.setUser(u);
-              void triggerSync(false);
-              void loadUserWorkspace();
-            }}
-            onLogout={handleLogout}
-            onSyncNow={() => triggerSync(true)}
-            onCheckUpdate={() => runUpdateCheck(true)}
-            onBack={() => setShowProfile(false)}
-          />
-        ) : activeTab === 'timer' ? (
-          <TimerScreen
-            sessionName={session?.name || 'Phiên chính'}
-            scramble={scramble}
-            solves={solves}
-            stats={stats}
-            dailyCount={dailySolves.length}
-            inspectionEnabled={inspectionEnabled}
-            hapticEnabled={hapticEnabled}
-            hideHudRunning={hideHudRunning}
-            onNewScramble={() => setScramble(generateScramble3x3())}
-            onFinishSolve={handleFinishSolve}
-            onUpdateLatestPenalty={handleUpdateLatestPenalty}
-            onDeleteSolve={handleDeleteSolve}
-            onOpenDaily={() => setActiveTab('daily')}
-            onOpenSettings={() => setShowProfile(true)}
-            onRunningChange={setTimerRunning}
-          />
-        ) : activeTab === 'daily' ? (
-          <DailyScreen
-            isLoggedIn={Boolean(user)}
-            isOnline={isOnline}
-            inspectionEnabled={inspectionEnabled}
-            hapticEnabled={hapticEnabled}
-            solves={dailySolves}
-            onSolvesChange={setDailySolves}
-            onQueueUpdated={setPendingSyncCount}
-            onOpenLeaderboard={() => setActiveTab('rank')}
-            onOpenLogin={() => setShowProfile(true)}
-          />
-        ) : activeTab === 'solo' ? (
-          <SoloScreen hapticEnabled={hapticEnabled} />
-        ) : activeTab === 'handbook' ? (
-          <HandbookScreen learnedIds={learnedIds} onToggleLearned={handleToggleLearned} />
-        ) : (
-          <LeaderboardScreen currentUserId={user?.id ?? null} />
-        )}
-      </View>
+        <View style={styles.content}>
+          {showProfile ? (
+            <ProfileSettingsScreen
+              user={user}
+              totalSolves={stats.totalSolves}
+              isOnline={isOnline}
+              pendingSyncCount={pendingSyncCount}
+              isSyncing={isSyncing}
+              themeMode={themeMode}
+              keepAwakeEnabled={keepAwakeEnabled}
+              inspectionEnabled={inspectionEnabled}
+              hapticEnabled={hapticEnabled}
+              hideHudRunning={hideHudRunning}
+              onToggleThemeMode={(m) => {
+                setThemeMode(m);
+                persistSettings({
+                  themeMode: m,
+                  keepAwakeEnabled,
+                  inspectionEnabled,
+                  hapticEnabled,
+                  hideHudRunning,
+                });
+              }}
+              onToggleKeepAwake={(v) => {
+                setKeepAwakeEnabled(v);
+                persistSettings({
+                  themeMode,
+                  keepAwakeEnabled: v,
+                  inspectionEnabled,
+                  hapticEnabled,
+                  hideHudRunning,
+                });
+              }}
+              onToggleInspection={(v) => {
+                setInspectionEnabled(v);
+                persistSettings({
+                  themeMode,
+                  keepAwakeEnabled,
+                  inspectionEnabled: v,
+                  hapticEnabled,
+                  hideHudRunning,
+                });
+              }}
+              onToggleHaptic={(v) => {
+                setHapticEnabled(v);
+                persistSettings({
+                  themeMode,
+                  keepAwakeEnabled,
+                  inspectionEnabled,
+                  hapticEnabled: v,
+                  hideHudRunning,
+                });
+              }}
+              onToggleHideHud={(v) => {
+                setHideHudRunning(v);
+                persistSettings({
+                  themeMode,
+                  keepAwakeEnabled,
+                  inspectionEnabled,
+                  hapticEnabled,
+                  hideHudRunning: v,
+                });
+              }}
+              onAuthSuccess={(u) => {
+                setUser(u);
+                userRef.current = u;
+                void offlineCache.setUser(u);
+                void triggerSync(false);
+                void loadUserWorkspace();
+              }}
+              onLogout={handleLogout}
+              onSyncNow={() => triggerSync(true)}
+              onCheckUpdate={() => runUpdateCheck(true)}
+              onBack={() => setShowProfile(false)}
+            />
+          ) : activeTab === 'timer' ? (
+            <TimerScreen
+              sessions={sessions}
+              activeSession={session}
+              scramble={scramble}
+              solves={solves}
+              stats={stats}
+              dailyCount={dailySolves.length}
+              inspectionEnabled={inspectionEnabled}
+              hapticEnabled={hapticEnabled}
+              hideHudRunning={hideHudRunning}
+              onSelectSession={(s) => void loadSessionSolves(s)}
+              onCreateSession={handleCreateSession}
+              onNewScramble={() => setScramble(generateScramble3x3())}
+              onFinishSolve={handleFinishSolve}
+              onUpdateLatestPenalty={handleUpdateLatestPenalty}
+              onDeleteSolve={handleDeleteSolve}
+              onOpenDaily={() => setActiveTab('daily')}
+              onOpenSettings={() => setShowProfile(true)}
+              onRunningChange={setTimerRunning}
+            />
+          ) : activeTab === 'daily' ? (
+            <DailyScreen
+              isLoggedIn={Boolean(user)}
+              isOnline={isOnline}
+              inspectionEnabled={inspectionEnabled}
+              hapticEnabled={hapticEnabled}
+              solves={dailySolves}
+              onSolvesChange={setDailySolves}
+              onQueueUpdated={setPendingSyncCount}
+              onOpenLeaderboard={() => setActiveTab('rank')}
+              onOpenLogin={() => setShowProfile(true)}
+            />
+          ) : activeTab === 'solo' ? (
+            <SoloScreen
+              currentUserId={user?.id ?? null}
+              hapticEnabled={hapticEnabled}
+              onOpenLogin={() => setShowProfile(true)}
+            />
+          ) : activeTab === 'handbook' ? (
+            <HandbookScreen
+              isLoggedIn={Boolean(user)}
+              hapticEnabled={hapticEnabled}
+              learnedIds={learnedIds}
+              onToggleLearned={handleToggleLearned}
+            />
+          ) : (
+            <LeaderboardScreen currentUserId={user?.id ?? null} />
+          )}
+        </View>
 
-      {!showProfile && !(hideHudRunning && timerRunning) ? (
-        <BottomDock
-          activeTab={activeTab}
-          dailyIncomplete={dailySolves.length < 5}
-          onSelect={(tab) => setActiveTab(tab)}
+        {!showProfile && !(hideHudRunning && timerRunning) ? (
+          <BottomDock
+            activeTab={activeTab}
+            dailyIncomplete={dailySolves.length < 5}
+            onSelect={(tab) => setActiveTab(tab)}
+          />
+        ) : null}
+
+        <UpdateModals
+          currentVersion={currentVersion}
+          release={updateRelease}
+          showPromptModal={showUpdatePrompt}
+          isDownloading={isDownloadingUpdate}
+          downloadProgress={downloadProgress}
+          showInstallModal={showInstallPrompt}
+          onDismissPrompt={() => setShowUpdatePrompt(false)}
+          onConfirmDownload={handleConfirmDownload}
+          onDismissInstall={() => setShowInstallPrompt(false)}
+          onConfirmInstall={handleConfirmInstall}
         />
-      ) : null}
-
-      <UpdateModals
-        currentVersion={currentVersion}
-        release={updateRelease}
-        showPromptModal={showUpdatePrompt}
-        isDownloading={isDownloadingUpdate}
-        downloadProgress={downloadProgress}
-        showInstallModal={showInstallPrompt}
-        onDismissPrompt={() => setShowUpdatePrompt(false)}
-        onConfirmDownload={handleConfirmDownload}
-        onDismissInstall={() => setShowInstallPrompt(false)}
-        onConfirmInstall={handleConfirmInstall}
-      />
-    </SafeAreaView>
+      </SafeAreaView>
+    </ThemeProvider>
   );
 }
 
@@ -591,11 +704,6 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  safe: {
-    flex: 1,
-    backgroundColor: SP.bg,
-  },
-  content: {
-    flex: 1,
-  },
+  safe: { flex: 1 },
+  content: { flex: 1 },
 });

@@ -12,7 +12,7 @@ import { api } from '../lib/api';
 import { formatAo5Value } from '../lib/ao5Utils';
 import { formatMs } from '../lib/cubeEngine';
 import { offlineCache } from '../lib/offlineSync';
-import { SP } from '../theme/stackmatPure';
+import { useTheme } from '../theme/ThemeContext';
 import type { DailyLeaderboardEntryDto, GlobalLeaderboardEntryDto } from '../types/api';
 
 type RankScope = 'daily' | 'single' | 'ao5' | 'ao12';
@@ -30,6 +30,7 @@ interface LeaderboardScreenProps {
 }
 
 export function LeaderboardScreen({ currentUserId }: LeaderboardScreenProps) {
+  const t = useTheme();
   const [scope, setScope] = useState<RankScope>('daily');
   const [rows, setRows] = useState<DisplayRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -95,18 +96,28 @@ export function LeaderboardScreen({ currentUserId }: LeaderboardScreenProps) {
 
   return (
     <View style={styles.root}>
-      <View style={[styles.topBar, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}>
-        <Text style={styles.title}>Bảng xếp hạng</Text>
+      <View style={styles.topBar}>
+        <Text style={[styles.title, { color: t.ink }]}>Bảng xếp hạng</Text>
         {fromCache ? (
-          <View style={{ backgroundColor: SP.orangeSoft, borderColor: SP.orangeBorder, borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 }}>
-            <Text style={{ fontSize: 10.5, fontWeight: '800', color: SP.orange }}>Bản lưu offline</Text>
+          <View
+            style={{
+              backgroundColor: t.orangeSoft,
+              borderColor: t.orangeBorder,
+              borderWidth: 1,
+              borderRadius: 999,
+              paddingHorizontal: 9,
+              paddingVertical: 3,
+            }}
+          >
+            <Text style={{ fontSize: 10.5, fontWeight: '800', color: t.orange }}>
+              Bản lưu offline
+            </Text>
           </View>
         ) : null}
       </View>
 
-      {/* Scope Segmented Control */}
       <View style={styles.segWrap}>
-        <View style={styles.seg}>
+        <View style={[styles.seg, { backgroundColor: t.segmentBg }]}>
           {(
             [
               { id: 'daily', label: 'Daily Ao5' },
@@ -114,14 +125,14 @@ export function LeaderboardScreen({ currentUserId }: LeaderboardScreenProps) {
               { id: 'ao5', label: 'Ao5' },
               { id: 'ao12', label: 'Ao12' },
             ] as Array<{ id: RankScope; label: string }>
-          ).map((t) => (
+          ).map((tab) => (
             <Pressable
-              key={t.id}
-              style={[styles.segBtn, scope === t.id && styles.segActive]}
-              onPress={() => setScope(t.id)}
+              key={tab.id}
+              style={[styles.segBtn, scope === tab.id && { backgroundColor: t.surface }]}
+              onPress={() => setScope(tab.id)}
             >
-              <Text style={[styles.segText, scope === t.id && styles.segTextActive]}>
-                {t.label}
+              <Text style={[styles.segText, { color: scope === tab.id ? t.ink : t.muted }]}>
+                {tab.label}
               </Text>
             </Pressable>
           ))}
@@ -130,7 +141,7 @@ export function LeaderboardScreen({ currentUserId }: LeaderboardScreenProps) {
 
       {loading ? (
         <View style={styles.center}>
-          <ActivityIndicator size="large" color={SP.blue} />
+          <ActivityIndicator size="large" color={t.blue} />
         </View>
       ) : (
         <FlatList
@@ -144,34 +155,44 @@ export function LeaderboardScreen({ currentUserId }: LeaderboardScreenProps) {
             top3.length > 0 ? (
               <View style={styles.podium}>
                 {top3[1] ? (
-                  <View style={styles.podCard}>
-                    <Text style={styles.podRank}>#2</Text>
-                    <Text style={styles.podName} numberOfLines={1}>
+                  <View style={[styles.podCard, { backgroundColor: t.surface, borderColor: t.border }]}>
+                    <Text style={[styles.podRank, { color: t.muted }]}>#2</Text>
+                    <Text style={[styles.podName, { color: t.ink }]} numberOfLines={1}>
                       {top3[1].displayName}
                     </Text>
-                    <Text style={styles.podTime}>{top3[1].timeLabel}</Text>
+                    <Text style={[styles.podTime, { fontFamily: t.mono, color: t.ink }]}>
+                      {top3[1].timeLabel}
+                    </Text>
                   </View>
                 ) : (
                   <View style={{ flex: 1 }} />
                 )}
                 {top3[0] ? (
-                  <View style={[styles.podCard, styles.podFirst]}>
+                  <View
+                    style={[
+                      styles.podCard,
+                      styles.podFirst,
+                      { backgroundColor: t.yellowSoft, borderColor: t.yellow },
+                    ]}
+                  >
                     <Text style={[styles.podRank, { color: '#ca8a04' }]}>👑 #1</Text>
-                    <Text style={styles.podName} numberOfLines={1}>
+                    <Text style={[styles.podName, { color: t.ink }]} numberOfLines={1}>
                       {top3[0].displayName}
                     </Text>
-                    <Text style={[styles.podTime, { color: SP.blue, fontSize: 17 }]}>
+                    <Text style={[styles.podTime, { fontFamily: t.mono, color: t.blue, fontSize: 17 }]}>
                       {top3[0].timeLabel}
                     </Text>
                   </View>
                 ) : null}
                 {top3[2] ? (
-                  <View style={styles.podCard}>
-                    <Text style={styles.podRank}>#3</Text>
-                    <Text style={styles.podName} numberOfLines={1}>
+                  <View style={[styles.podCard, { backgroundColor: t.surface, borderColor: t.border }]}>
+                    <Text style={[styles.podRank, { color: t.muted }]}>#3</Text>
+                    <Text style={[styles.podName, { color: t.ink }]} numberOfLines={1}>
                       {top3[2].displayName}
                     </Text>
-                    <Text style={styles.podTime}>{top3[2].timeLabel}</Text>
+                    <Text style={[styles.podTime, { fontFamily: t.mono, color: t.ink }]}>
+                      {top3[2].timeLabel}
+                    </Text>
                   </View>
                 ) : (
                   <View style={{ flex: 1 }} />
@@ -181,8 +202,8 @@ export function LeaderboardScreen({ currentUserId }: LeaderboardScreenProps) {
           }
           ListEmptyComponent={
             top3.length === 0 ? (
-              <View style={styles.emptyCard}>
-                <Text style={styles.emptyText}>
+              <View style={[styles.emptyCard, { backgroundColor: t.surface, borderColor: t.border }]}>
+                <Text style={[styles.emptyText, { color: t.muted }]}>
                   {error || 'Chưa có dữ liệu bảng xếp hạng cho mục này.'}
                 </Text>
               </View>
@@ -191,15 +212,27 @@ export function LeaderboardScreen({ currentUserId }: LeaderboardScreenProps) {
           renderItem={({ item }) => {
             const isMe = currentUserId && item.userId === currentUserId;
             return (
-              <View style={[styles.row, isMe && styles.rowMe]}>
+              <View
+                style={[
+                  styles.row,
+                  {
+                    backgroundColor: isMe ? t.blueSoft : t.surface,
+                    borderColor: isMe ? t.blue : t.border,
+                  },
+                ]}
+              >
                 <View style={styles.rowLeft}>
-                  <Text style={styles.rowRank}>#{item.rank}</Text>
+                  <Text style={[styles.rowRank, { fontFamily: t.mono, color: t.muted }]}>
+                    #{item.rank}
+                  </Text>
                   <View>
-                    <Text style={styles.rowName}>{item.displayName}</Text>
-                    <Text style={styles.rowSub}>{item.sub}</Text>
+                    <Text style={[styles.rowName, { color: t.ink }]}>{item.displayName}</Text>
+                    <Text style={[styles.rowSub, { color: t.muted }]}>{item.sub}</Text>
                   </View>
                 </View>
-                <Text style={[styles.rowTime, isMe && { color: SP.blue }]}>{item.timeLabel}</Text>
+                <Text style={[styles.rowTime, { fontFamily: t.mono, color: isMe ? t.blue : t.ink }]}>
+                  {item.timeLabel}
+                </Text>
               </View>
             );
           }}
@@ -211,68 +244,40 @@ export function LeaderboardScreen({ currentUserId }: LeaderboardScreenProps) {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  topBar: { paddingHorizontal: 14, paddingTop: 6, paddingBottom: 8 },
-  title: { fontSize: 18, fontWeight: '900', color: SP.ink },
-  segWrap: { paddingHorizontal: 14, marginBottom: 10 },
-  seg: {
+  topBar: {
     flexDirection: 'row',
-    backgroundColor: SP.segmentBg,
-    borderRadius: 12,
-    padding: 3,
-  },
-  segBtn: { flex: 1, paddingVertical: 7, borderRadius: 9, alignItems: 'center' },
-  segActive: { backgroundColor: SP.surface },
-  segText: { fontSize: 11.5, fontWeight: '700', color: SP.muted },
-  segTextActive: { color: SP.ink },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  podium: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: 8,
-    marginBottom: 6,
-  },
-  podCard: {
-    flex: 1,
-    backgroundColor: SP.surface,
-    borderWidth: 1,
-    borderColor: SP.border,
-    borderRadius: 15,
-    paddingVertical: 11,
-    paddingHorizontal: 6,
     alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingTop: 6,
+    paddingBottom: 8,
   },
-  podFirst: {
-    borderColor: SP.yellow,
-    backgroundColor: SP.yellowSoft,
-    paddingVertical: 15,
-  },
-  podRank: { fontSize: 11.5, fontWeight: '800', color: SP.muted },
-  podName: { fontSize: 12.5, fontWeight: '800', color: SP.ink, marginTop: 3 },
-  podTime: { fontFamily: SP.mono, fontSize: 14.5, fontWeight: '900', color: SP.ink, marginTop: 2 },
+  title: { fontSize: 18, fontWeight: '900' },
+  segWrap: { paddingHorizontal: 14, marginBottom: 10 },
+  seg: { flexDirection: 'row', borderRadius: 12, padding: 3 },
+  segBtn: { flex: 1, paddingVertical: 7, borderRadius: 9, alignItems: 'center' },
+  segText: { fontSize: 11.5, fontWeight: '700' },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  podium: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginBottom: 6 },
+  podCard: { flex: 1, borderWidth: 1, borderRadius: 15, paddingVertical: 11, paddingHorizontal: 6, alignItems: 'center' },
+  podFirst: { paddingVertical: 15 },
+  podRank: { fontSize: 11.5, fontWeight: '800' },
+  podName: { fontSize: 12.5, fontWeight: '800', marginTop: 3 },
+  podTime: { fontSize: 14.5, fontWeight: '900', marginTop: 2 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: SP.surface,
     borderWidth: 1,
-    borderColor: SP.border,
     borderRadius: 14,
     paddingHorizontal: 13,
     paddingVertical: 10,
   },
-  rowMe: { borderColor: SP.blue, backgroundColor: '#eff6ff' },
   rowLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  rowRank: { fontFamily: SP.mono, fontSize: 12, fontWeight: '800', color: SP.muted, width: 28 },
-  rowName: { fontSize: 13, fontWeight: '800', color: SP.ink },
-  rowSub: { fontSize: 10.5, color: SP.muted, marginTop: 1 },
-  rowTime: { fontFamily: SP.mono, fontSize: 14.5, fontWeight: '800', color: SP.ink },
-  emptyCard: {
-    backgroundColor: SP.surface,
-    borderWidth: 1,
-    borderColor: SP.border,
-    borderRadius: 16,
-    padding: 20,
-    alignItems: 'center',
-  },
-  emptyText: { fontSize: 13, color: SP.muted, textAlign: 'center', lineHeight: 19 },
+  rowRank: { fontSize: 12, fontWeight: '800', width: 28 },
+  rowName: { fontSize: 13, fontWeight: '800' },
+  rowSub: { fontSize: 10.5, marginTop: 1 },
+  rowTime: { fontSize: 14.5, fontWeight: '800' },
+  emptyCard: { borderWidth: 1, borderRadius: 16, padding: 20, alignItems: 'center' },
+  emptyText: { fontSize: 13, textAlign: 'center', lineHeight: 19 },
 });

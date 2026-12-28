@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Image,
@@ -9,22 +9,79 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Check, Search, X } from 'lucide-react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Check, Play, RotateCcw, Search, X } from 'lucide-react-native';
 import { CFOP_HANDBOOK, type CfopCase, type CfopCategoryKey } from '../data/cfopHandbook';
 import { CFOP_IMAGES } from '../data/cfopImages';
-import { SP } from '../theme/stackmatPure';
+import { useMobileWcaTimer } from '../hooks/useMobileWcaTimer';
+import { api } from '../lib/api';
+import { evaluateWcaAo5, formatAo5Value } from '../lib/ao5Utils';
+import { formatMs } from '../lib/cubeEngine';
+import { useTheme } from '../theme/ThemeContext';
+
+const ALG_PRACTICE_KEY = 'rt_mobile_alg_practice_v1';
 
 interface HandbookScreenProps {
+  isLoggedIn: boolean;
+  hapticEnabled: boolean;
   learnedIds: Set<string>;
   onToggleLearned: (caseId: string, category: CfopCategoryKey) => void;
 }
 
 type FlatCase = CfopCase & { groupTitle: string };
 
-export function HandbookScreen({ learnedIds, onToggleLearned }: HandbookScreenProps) {
+export function HandbookScreen({
+  isLoggedIn,
+  hapticEnabled,
+  learnedIds,
+  onToggleLearned,
+}: HandbookScreenProps) {
+  const t = useTheme();
   const [cat, setCat] = useState<CfopCategoryKey>('pll');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<FlatCase | null>(null);
+  const [practiceMode, setPracticeMode] = useState(false);
+  const [practiceMap, setPracticeMap] = useState<Record<string, number[]>>({});
+
+  useEffect(() => {
+    AsyncStorage.getItem(ALG_PRACTICE_KEY)
+      .then((raw) => {
+        if (raw) setPracticeMap(JSON.parse(raw));
+      })
+      .catch(() => {});
+  }, []);
+
+  const currentTimes = selected ? practiceMap[selected.id] || [] : [];
+  const currentBest = currentTimes.length > 0 ? Math.min(...currentTimes) : null;
+  const currentAo5 = useMemo(() => {
+    if (currentTimes.length < 5) return null;
+    return evaluateWcaAo5(currentTimes.slice(0, 5));
+  }, [currentTimes]);
+
+  const algTimer = useMobileWcaTimer({
+    inspectionEnabled: false,
+    hapticEnabled,
+    disabled: !practiceMode || !selected,
+    onFinish: (rawMs) => {
+      if (!selected) return;
+      setPracticeMap((prev) => {
+        const nextList = [rawMs, ...(prev[selected.id] || [])].slice(0, 30);
+        const next = { ...prev, [selected.id]: nextList };
+        AsyncStorage.setItem(ALG_PRACTICE_KEY, JSON.stringify(next)).catch(() => {});
+        return next;
+      });
+      if (isLoggedIn) {
+        api
+          .createAlgPracticeSolve({
+            caseId: selected.id,
+            category: cat,
+            rawMs,
+            penalty: 'OK',
+          })
+          .catch(() => {});
+      }
+    },
+  });
 
   const allCases = useMemo(() => {
     const groups = CFOP_HANDBOOK[cat] || [];
@@ -54,12 +111,23 @@ export function HandbookScreen({ learnedIds, onToggleLearned }: HandbookScreenPr
     [allCases, learnedIds]
   );
 
+  const closeModal = () => {
+    algTimer.reset();
+    setPracticeMode(false);
+    setSelected(null);
+  };
+
   return (
     <View style={styles.root}>
       <View style={styles.topBar}>
-        <Text style={styles.title}>Cẩm nang CFOP</Text>
-        <View style={styles.progressBadge}>
-          <Text style={styles.progressText}>
+        <Text style={[styles.title, { color: t.ink }]}>Cẩm nang CFOP</Text>
+        <View
+          style={[
+            styles.progressBadge,
+            { backgroundColor: t.greenSoft, borderColor: t.greenBorder },
+          ]}
+        >
+          <Text style={[styles.progressText, { color: t.green }]}>
             {learnedCount}/{allCases.length} đã thuộc
           </Text>
         </View>
@@ -67,21 +135,23 @@ export function HandbookScreen({ learnedIds, onToggleLearned }: HandbookScreenPr
 
       {/* Category Segmented Control */}
       <View style={styles.segWrap}>
-        <View style={styles.seg}>
+        <View style={[styles.seg, { backgroundColor: t.segmentBg }]}>
           {(
             [
               { key: 'pll', label: 'PLL (21)' },
               { key: 'oll', label: 'OLL (57)' },
               { key: 'f2l', label: 'F2L (41)' },
             ] as Array<{ key: CfopCategoryKey; label: string }>
-          ).map((t) => (
+          ).map((tab) => (
             <Pressable
-              key={t.key}
-              style={[styles.segBtn, cat === t.key && styles.segActive]}
-              onPress={() => setCat(t.key)}
+              key={tab.key}
+              style={[styles.segBtn, cat === tab.key && { backgroundColor: t.surface }]}
+              onPress={() => setCat(tab.key)}
             >
-              <Text style={[styles.segText, cat === t.key && styles.segTextActive]}>
-                {t.label}
+              <Text
+                style={[styles.segText, { color: cat === tab.key ? t.ink : t.muted }]}
+              >
+                {tab.label}
               </Text>
             </Pressable>
           ))}
@@ -89,18 +159,18 @@ export function HandbookScreen({ learnedIds, onToggleLearned }: HandbookScreenPr
       </View>
 
       {/* Search */}
-      <View style={styles.searchWrap}>
-        <Search size={15} color={SP.muted} />
+      <View style={[styles.searchWrap, { backgroundColor: t.surface, borderColor: t.border }]}>
+        <Search size={15} color={t.muted} />
         <TextInput
-          style={styles.searchInput}
+          style={[styles.searchInput, { color: t.ink }]}
           placeholder={`Tìm nhanh ${cat.toUpperCase()} (VD: T, Sune, U1...)`}
-          placeholderTextColor={SP.muted}
+          placeholderTextColor={t.muted}
           value={query}
           onChangeText={setQuery}
         />
       </View>
 
-      {/* 3-Column Visual Grid (Tap tile to open algorithm) */}
+      {/* 3-Column Visual Grid */}
       <FlatList
         key={cat}
         data={filtered}
@@ -113,11 +183,20 @@ export function HandbookScreen({ learnedIds, onToggleLearned }: HandbookScreenPr
           const imgSrc = CFOP_IMAGES[item.image];
           return (
             <Pressable
-              style={[styles.tile, learned && styles.tileLearned]}
-              onPress={() => setSelected(item)}
+              style={[
+                styles.tile,
+                {
+                  backgroundColor: learned ? t.greenSoft : t.surface,
+                  borderColor: learned ? t.greenBorder : t.border,
+                },
+              ]}
+              onPress={() => {
+                setPracticeMode(false);
+                setSelected(item);
+              }}
             >
               {learned ? (
-                <View style={styles.learnedDot}>
+                <View style={[styles.learnedDot, { backgroundColor: t.green }]}>
                   <Check size={11} color="#ffffff" strokeWidth={3} />
                 </View>
               ) : null}
@@ -125,10 +204,12 @@ export function HandbookScreen({ learnedIds, onToggleLearned }: HandbookScreenPr
                 {imgSrc ? (
                   <Image source={imgSrc} style={styles.tileImg} resizeMode="contain" />
                 ) : (
-                  <Text style={styles.fallbackCode}>{item.code}</Text>
+                  <Text style={[styles.fallbackCode, { fontFamily: t.mono, color: t.ink }]}>
+                    {item.code}
+                  </Text>
                 )}
               </View>
-              <Text style={styles.tileCode} numberOfLines={1}>
+              <Text style={[styles.tileCode, { fontFamily: t.mono, color: t.ink }]} numberOfLines={1}>
                 {item.code}
               </Text>
             </Pressable>
@@ -136,60 +217,157 @@ export function HandbookScreen({ learnedIds, onToggleLearned }: HandbookScreenPr
         }}
       />
 
-      {/* Enlarged Case Preview + Algorithm Modal */}
+      {/* Enlarged Case Preview + Algorithm + Practice Timer Modal */}
       <Modal
         visible={Boolean(selected)}
         transparent
         animationType="fade"
-        onRequestClose={() => setSelected(null)}
+        onRequestClose={closeModal}
       >
-        <Pressable style={styles.modalBackdrop} onPress={() => setSelected(null)}>
+        <Pressable style={styles.modalBackdrop} onPress={closeModal}>
           {selected ? (
-            <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
+            <Pressable
+              style={[styles.modalCard, { backgroundColor: t.surface, borderColor: t.border }]}
+              onPress={(e) => e.stopPropagation()}
+            >
               <View style={styles.modalHead}>
-                <View style={styles.codePill}>
-                  <Text style={styles.codePillText}>
+                <View style={[styles.codePill, { backgroundColor: t.ink }]}>
+                  <Text style={[styles.codePillText, { fontFamily: t.mono, color: t.yellow }]}>
                     {cat.toUpperCase()} · {selected.code}
                   </Text>
                 </View>
                 <Pressable
-                  style={styles.modalCloseBtn}
-                  onPress={() => setSelected(null)}
+                  style={[styles.modalCloseBtn, { backgroundColor: t.bg }]}
+                  onPress={closeModal}
                   accessibilityLabel="Đóng"
                 >
-                  <X size={16} color={SP.ink} />
+                  <X size={16} color={t.ink} />
                 </Pressable>
               </View>
 
-              <Text style={styles.modalGroup}>{selected.groupTitle}</Text>
+              <Text style={[styles.modalGroup, { color: t.muted }]}>{selected.groupTitle}</Text>
 
-              <View style={styles.modalPreviewWrap}>
-                {CFOP_IMAGES[selected.image] ? (
-                  <Image
-                    source={CFOP_IMAGES[selected.image]}
-                    style={styles.modalPreviewImg}
-                    resizeMode="contain"
-                  />
-                ) : null}
-              </View>
+              {!practiceMode ? (
+                <>
+                  <View style={[styles.modalPreviewWrap, { backgroundColor: t.bg, borderColor: t.border }]}>
+                    {CFOP_IMAGES[selected.image] ? (
+                      <Image
+                        source={CFOP_IMAGES[selected.image]}
+                        style={styles.modalPreviewImg}
+                        resizeMode="contain"
+                      />
+                    ) : null}
+                  </View>
 
-              <Text style={styles.modalAlgLabel}>CÔNG THỨC CHUẨN</Text>
-              <View style={styles.modalAlgBox}>
-                <Text style={styles.modalAlgText}>{selected.algorithm}</Text>
-              </View>
+                  <Text style={[styles.modalAlgLabel, { color: t.muted }]}>CÔNG THỨC CHUẨN</Text>
+                  <View style={[styles.modalAlgBox, { backgroundColor: t.bg, borderColor: t.border }]}>
+                    <Text style={[styles.modalAlgText, { fontFamily: t.mono, color: t.ink }]}>
+                      {selected.algorithm}
+                    </Text>
+                  </View>
 
-              <Pressable
-                style={[
-                  styles.modalActionBtn,
-                  learnedIds.has(selected.id) && { backgroundColor: SP.green },
-                ]}
-                onPress={() => onToggleLearned(selected.id, cat)}
-              >
-                <Check size={16} color="#ffffff" />
-                <Text style={styles.modalActionText}>
-                  {learnedIds.has(selected.id) ? 'Đã thuộc công thức này' : 'Đánh dấu đã thuộc'}
-                </Text>
-              </Pressable>
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <Pressable
+                      style={[
+                        styles.modalActionBtn,
+                        { flex: 1, backgroundColor: t.surfaceMuted, borderWidth: 1, borderColor: t.border },
+                      ]}
+                      onPress={() => setPracticeMode(true)}
+                    >
+                      <Play size={15} color={t.ink} />
+                      <Text style={[styles.modalActionText, { color: t.ink }]}>Luyện bấm giờ</Text>
+                    </Pressable>
+                    <Pressable
+                      style={[
+                        styles.modalActionBtn,
+                        {
+                          flex: 1,
+                          backgroundColor: learnedIds.has(selected.id) ? t.green : t.blue,
+                        },
+                      ]}
+                      onPress={() => onToggleLearned(selected.id, cat)}
+                    >
+                      <Check size={15} color="#ffffff" />
+                      <Text style={styles.modalActionText}>
+                        {learnedIds.has(selected.id) ? 'Đã thuộc' : 'Thuộc rồi'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </>
+              ) : (
+                <>
+                  <View style={[styles.modalAlgBox, { backgroundColor: t.bg, borderColor: t.border }]}>
+                    <Text style={[styles.modalAlgText, { fontFamily: t.mono, color: t.ink, fontSize: 14 }]}>
+                      {selected.algorithm}
+                    </Text>
+                  </View>
+
+                  <Pressable
+                    style={[styles.practicePad, { backgroundColor: t.bg, borderColor: t.border }]}
+                    onPressIn={algTimer.handlePressIn}
+                    onPressOut={algTimer.handlePressOut}
+                  >
+                    <Text
+                      style={[
+                        styles.practiceTime,
+                        {
+                          fontFamily: t.mono,
+                          color:
+                            algTimer.phase === 'holding'
+                              ? t.red
+                              : algTimer.phase === 'ready'
+                                ? t.green
+                                : t.ink,
+                        },
+                      ]}
+                    >
+                      {algTimer.phase === 'running'
+                        ? formatMs(algTimer.elapsedMs)
+                        : currentTimes[0]
+                          ? formatMs(currentTimes[0])
+                          : '0.00'}
+                    </Text>
+                    <Text style={{ fontSize: 11.5, color: t.muted, marginTop: 6, fontWeight: '600' }}>
+                      Nhấn giữ 0.3s → thả để luyện case {selected.code}
+                    </Text>
+                  </Pressable>
+
+                  <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+                    <View style={[styles.pracStat, { backgroundColor: t.bg, borderColor: t.border }]}>
+                      <Text style={{ fontSize: 9.5, fontWeight: '800', color: t.muted }}>BEST</Text>
+                      <Text style={{ fontFamily: t.mono, fontSize: 14, fontWeight: '800', color: t.green }}>
+                        {formatMs(currentBest)}
+                      </Text>
+                    </View>
+                    <View style={[styles.pracStat, { backgroundColor: t.bg, borderColor: t.border }]}>
+                      <Text style={{ fontSize: 9.5, fontWeight: '800', color: t.muted }}>AO5</Text>
+                      <Text style={{ fontFamily: t.mono, fontSize: 14, fontWeight: '800', color: t.ink }}>
+                        {currentAo5 ? formatAo5Value(currentAo5.ao5Ms, currentAo5.isDnf) : '—'}
+                      </Text>
+                    </View>
+                    <View style={[styles.pracStat, { backgroundColor: t.bg, borderColor: t.border }]}>
+                      <Text style={{ fontSize: 9.5, fontWeight: '800', color: t.muted }}>LƯỢT</Text>
+                      <Text style={{ fontFamily: t.mono, fontSize: 14, fontWeight: '800', color: t.ink }}>
+                        {currentTimes.length}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <Pressable
+                    style={[
+                      styles.modalActionBtn,
+                      { backgroundColor: t.surfaceMuted, borderWidth: 1, borderColor: t.border },
+                    ]}
+                    onPress={() => {
+                      algTimer.reset();
+                      setPracticeMode(false);
+                    }}
+                  >
+                    <RotateCcw size={14} color={t.ink} />
+                    <Text style={[styles.modalActionText, { color: t.ink }]}>Quay lại xem hình</Text>
+                  </Pressable>
+                </>
+              )}
             </Pressable>
           ) : null}
         </Pressable>
@@ -208,55 +386,31 @@ const styles = StyleSheet.create({
     paddingTop: 6,
     paddingBottom: 8,
   },
-  title: { fontSize: 18, fontWeight: '900', color: SP.ink },
-  progressBadge: {
-    backgroundColor: SP.greenSoft,
-    borderWidth: 1,
-    borderColor: SP.greenBorder,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  progressText: { fontSize: 11.5, fontWeight: '800', color: SP.green },
+  title: { fontSize: 18, fontWeight: '900' },
+  progressBadge: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
+  progressText: { fontSize: 11.5, fontWeight: '800' },
   segWrap: { paddingHorizontal: 14, marginBottom: 8 },
-  seg: {
-    flexDirection: 'row',
-    backgroundColor: SP.segmentBg,
-    borderRadius: 12,
-    padding: 3,
-  },
+  seg: { flexDirection: 'row', borderRadius: 12, padding: 3 },
   segBtn: { flex: 1, paddingVertical: 7, borderRadius: 9, alignItems: 'center' },
-  segActive: { backgroundColor: SP.surface },
-  segText: { fontSize: 12, fontWeight: '700', color: SP.muted },
-  segTextActive: { color: SP.ink },
+  segText: { fontSize: 12, fontWeight: '700' },
   searchWrap: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     marginHorizontal: 14,
     marginBottom: 10,
-    backgroundColor: SP.surface,
     borderWidth: 1,
-    borderColor: SP.border,
     borderRadius: 12,
     paddingHorizontal: 12,
     minHeight: 40,
   },
-  searchInput: { flex: 1, fontSize: 13, color: SP.ink },
-  gridContent: {
-    paddingHorizontal: 14,
-    paddingBottom: 20,
-    gap: 10,
-  },
-  gridRow: {
-    gap: 10,
-  },
+  searchInput: { flex: 1, fontSize: 13 },
+  gridContent: { paddingHorizontal: 14, paddingBottom: 20, gap: 10 },
+  gridRow: { gap: 10 },
   tile: {
     flex: 1,
     maxWidth: '32%',
-    backgroundColor: SP.surface,
     borderWidth: 1,
-    borderColor: SP.border,
     borderRadius: 18,
     paddingTop: 12,
     paddingBottom: 10,
@@ -265,10 +419,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     position: 'relative',
   },
-  tileLearned: {
-    borderColor: SP.greenBorder,
-    backgroundColor: '#f7fef9',
-  },
   learnedDot: {
     position: 'absolute',
     top: 7,
@@ -276,106 +426,55 @@ const styles = StyleSheet.create({
     width: 18,
     height: 18,
     borderRadius: 9,
-    backgroundColor: SP.green,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tileImgWrap: {
-    width: 78,
-    height: 78,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 6,
-  },
+  tileImgWrap: { width: 78, height: 78, alignItems: 'center', justifyContent: 'center', marginBottom: 6 },
   tileImg: { width: 74, height: 74 },
-  fallbackCode: { fontFamily: SP.mono, fontSize: 14, fontWeight: '800', color: SP.ink },
-  tileCode: {
-    fontFamily: SP.mono,
-    fontSize: 12.5,
-    fontWeight: '800',
-    color: SP.ink,
-  },
-  codePill: {
-    backgroundColor: SP.ink,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  codePillText: { fontFamily: SP.mono, fontSize: 12.5, fontWeight: '800', color: SP.yellow },
+  fallbackCode: { fontSize: 14, fontWeight: '800' },
+  tileCode: { fontSize: 12.5, fontWeight: '800' },
+  codePill: { borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4 },
+  codePillText: { fontSize: 12.5, fontWeight: '800' },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(17, 18, 20, 0.48)',
+    backgroundColor: 'rgba(0, 0, 0, 0.56)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
   },
-  modalCard: {
-    width: '100%',
-    maxWidth: 360,
-    backgroundColor: SP.surface,
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: SP.border,
-    padding: 18,
-  },
-  modalHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 6,
-  },
-  modalCloseBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: SP.bg,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalGroup: { fontSize: 12.5, fontWeight: '600', color: SP.muted, marginBottom: 14 },
+  modalCard: { width: '100%', maxWidth: 360, borderRadius: 24, borderWidth: 1, padding: 18 },
+  modalHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
+  modalCloseBtn: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  modalGroup: { fontSize: 12.5, fontWeight: '600', marginBottom: 14 },
   modalPreviewWrap: {
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: SP.bg,
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: SP.border,
     paddingVertical: 18,
     marginBottom: 12,
   },
   modalPreviewImg: { width: 168, height: 168 },
-  modalAlgLabel: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: SP.muted,
-    letterSpacing: 0.6,
-    marginBottom: 6,
-    textAlign: 'center',
-  },
-  modalAlgBox: {
-    backgroundColor: SP.bg,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: SP.border,
-    padding: 14,
-    marginBottom: 14,
-  },
-  modalAlgText: {
-    fontFamily: SP.mono,
-    fontSize: 16.5,
-    fontWeight: '800',
-    color: SP.ink,
-    textAlign: 'center',
-    lineHeight: 25,
-  },
+  modalAlgLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 0.6, marginBottom: 6, textAlign: 'center' },
+  modalAlgBox: { borderRadius: 14, borderWidth: 1, padding: 12, marginBottom: 14 },
+  modalAlgText: { fontSize: 16, fontWeight: '800', textAlign: 'center', lineHeight: 24 },
   modalActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 7,
-    backgroundColor: SP.blue,
+    gap: 6,
     minHeight: 44,
     borderRadius: 12,
   },
-  modalActionText: { fontSize: 14, fontWeight: '800', color: '#ffffff' },
+  modalActionText: { fontSize: 13.5, fontWeight: '800', color: '#ffffff' },
+  practicePad: {
+    borderWidth: 1,
+    borderRadius: 18,
+    paddingVertical: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  practiceTime: { fontSize: 52, fontWeight: '800', letterSpacing: -2 },
+  pracStat: { flex: 1, borderWidth: 1, borderRadius: 12, paddingVertical: 8, alignItems: 'center' },
 });

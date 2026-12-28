@@ -114,6 +114,11 @@ export const api = {
 
   // Sessions & Solves
   getSessions: () => request<SessionDto[]>('/api/sessions'),
+  createSession: (name: string, eventType = '333') =>
+    request<SessionDto>('/api/sessions', {
+      method: 'POST',
+      body: JSON.stringify({ name, eventType }),
+    }),
   getSessionSolves: (sessionId: string) =>
     request<SessionSolvesResponse>(`/api/solves/session/${sessionId}`),
   createSolve: (body: {
@@ -143,6 +148,16 @@ export const api = {
 
   // CFOP Alg Practice
   getAlgPracticeState: () => request<AlgPracticeStateResponse>('/api/alg-practice/state'),
+  createAlgPracticeSolve: (body: {
+    caseId: string;
+    category: 'f2l' | 'oll' | 'pll';
+    rawMs: number;
+    penalty: SolvePenalty;
+  }) =>
+    request<unknown>('/api/alg-practice/solves', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   setAlgLearned: (caseId: string, body: { category: 'f2l' | 'oll' | 'pll'; learned: boolean }) =>
     request<void>(`/api/alg-practice/learned/${encodeURIComponent(caseId)}`, {
       method: 'PUT',
