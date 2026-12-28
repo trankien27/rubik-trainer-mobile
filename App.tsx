@@ -8,7 +8,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { BottomDock, type TabKey } from './src/components/BottomDock';
 import { UpdateModals } from './src/components/UpdateModals';
 import type { CfopCategoryKey } from './src/data/cfopHandbook';
-import { api, clearAuthTokens, initApiStorage } from './src/lib/api';
+import { api, clearAuthTokens, ensureFreshAccessToken, initApiStorage } from './src/lib/api';
 import { EMPTY_STATS, recomputeSolves } from './src/lib/ao5Utils';
 import {
   checkForGitHubUpdate,
@@ -273,6 +273,9 @@ function AppShell() {
 
     const subAppState = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active' && isOnlineRef.current) {
+        if (userRef.current) {
+          void ensureFreshAccessToken();
+        }
         void triggerSync(false);
       }
     });

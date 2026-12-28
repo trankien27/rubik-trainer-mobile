@@ -11,7 +11,7 @@ import {
 import { HubConnection, HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
 import { LogOut, RotateCw, Swords } from 'lucide-react-native';
 import { useMobileWcaTimer } from '../hooks/useMobileWcaTimer';
-import { API_BASE_URL, getStoredToken } from '../lib/api';
+import { API_BASE_URL, ensureFreshAccessToken } from '../lib/api';
 import { formatMs, generateScramble3x3 } from '../lib/cubeEngine';
 import { useTheme } from '../theme/ThemeContext';
 import type { SoloRoomSnapshot } from '../types/api';
@@ -110,13 +110,13 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
     if (hubRef.current && hubRef.current.state === 'Connected') {
       return hubRef.current;
     }
-    const token = getStoredToken();
+    const token = await ensureFreshAccessToken();
     if (!token) {
       throw new Error('Cần đăng nhập tài khoản RubikTrainer để đấu Online 1v1.');
     }
     const conn = new HubConnectionBuilder()
       .withUrl(`${API_BASE_URL}/hubs/solo`, {
-        accessTokenFactory: () => getStoredToken() || '',
+        accessTokenFactory: () => ensureFreshAccessToken(),
       })
       .withAutomaticReconnect()
       .configureLogging(LogLevel.Warning)

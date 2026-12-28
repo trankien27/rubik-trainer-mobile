@@ -19,6 +19,41 @@ export const API_BASE_URL = 'https://rubik-trainer-be.fly.dev';
 
 let cachedToken: string | null = null;
 let cachedRefresh: string | null = null;
+let inFlightRefresh: Promise<string | null> | null = null;
+
+function decodeBase64Url(input: string): string {
+  const base64 = input.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+  if (typeof globalThis.atob === 'function') {
+    return globalThis.atob(padded);
+  }
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
+  let output = '';
+  for (let i = 0; i < padded.length; i += 4) {
+    const c1 = chars.indexOf(padded[i]);
+    const c2 = chars.indexOf(padded[i + 1]);
+    const c3 = chars.indexOf(padded[i + 2]);
+    const c4 = chars.indexOf(padded[i + 3]);
+    const n = (c1 << 18) | (c2 << 12) | ((c3 & 63) << 6) | (c4 & 63);
+    output += String.fromCharCode((n >> 16) & 255);
+    if (c3 !== 64) output += String.fromCharCode((n >> 8) & 255);
+    if (c4 !== 64) output += String.fromCharCode(n & 255);
+  }
+  return output;
+}
+
+function isJwtExpiringSoon(token: string, bufferSec = 120): boolean {
+  try {
+    const payloadPart = token.split('.')[1];
+    if (!payloadPart) return false;
+    const payload = JSON.parse(decodeBase64Url(payloadPart)) as { exp?: number };
+    if (!payload.exp) return false;
+    const nowSec = Math.floor(Date.now() / 1000);
+    return payload.exp - nowSec <= bufferSec;
+  } catch {
+    return false;
+  }
+}
 
 export async function initApiStorage(): Promise<{ hasToken: boolean }> {
   const [token, refresh] = await Promise.all([
@@ -49,37 +84,78 @@ export async function clearAuthTokens(): Promise<void> {
   await Promise.all([AsyncStorage.removeItem(TOKEN_KEY), AsyncStorage.removeItem(REFRESH_KEY)]);
 }
 
-async function refreshAccessToken(): Promise<string | null> {
-  if (!cachedRefresh) return null;
-  try {
-    const res = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken: cachedRefresh }),
-    });
-    if (!res.ok) {
-      if (res.status === 401 || res.status === 403) await clearAuthTokens();
+// Single-flight refresh lock so parallel 401s never rotate/invalidate each other's refresh token
+export async function refreshAccessToken(): Promise<string | null> {
+  if (inFlightRefresh) return inFlightRefresh;
+
+  const refreshToUse = cachedRefresh;
+  if (!refreshToUse) return null;
+
+  inFlightRefresh = (async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken: refreshToUse }),
+      });
+
+      if (!res.ok) {
+        // Only clear tokens if the refresh token we sent is still the current one and server explicitly rejected it
+        if ((res.status === 401 || res.status === 403) && cachedRefresh === refreshToUse) {
+          await clearAuthTokens();
+        }
+        return null;
+      }
+
+      const data = (await res.json()) as AuthResponse;
+      if (!data?.token) return null;
+      await setAuthTokens(data.token, data.refreshToken ?? refreshToUse);
+      return data.token;
+    } catch {
+      // Network error / Fly.io cold start -> DO NOT wipe tokens!
       return null;
+    } finally {
+      inFlightRefresh = null;
     }
-    const data = (await res.json()) as AuthResponse;
-    if (!data?.token) return null;
-    await setAuthTokens(data.token, data.refreshToken ?? cachedRefresh);
-    return data.token;
-  } catch {
-    return null;
+  })();
+
+  return inFlightRefresh;
+}
+
+export async function ensureFreshAccessToken(): Promise<string> {
+  if (cachedToken && !isJwtExpiringSoon(cachedToken, 120)) {
+    return cachedToken;
   }
+  const refreshed = await refreshAccessToken();
+  return refreshed ?? cachedToken ?? '';
 }
 
 async function request<T>(path: string, options: RequestInit = {}, allowRetry = true): Promise<T> {
+  // Only bypass refresh for auth endpoints that don't use an access token (NOT /api/auth/me!)
+  const isAuthBypass =
+    path.startsWith('/api/auth/login') ||
+    path.startsWith('/api/auth/register') ||
+    path.startsWith('/api/auth/refresh') ||
+    path.startsWith('/api/auth/logout');
+
+  let token = cachedToken;
+  if (
+    !isAuthBypass &&
+    ((!token && cachedRefresh) || (token && cachedRefresh && isJwtExpiringSoon(token, 90)))
+  ) {
+    const fresh = await refreshAccessToken();
+    if (fresh) token = fresh;
+  }
+
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string>),
   };
-  if (cachedToken) headers.Authorization = `Bearer ${cachedToken}`;
+  if (token) headers.Authorization = `Bearer ${token}`;
 
   const res = await fetch(`${API_BASE_URL}${path}`, { ...options, headers });
 
-  if (res.status === 401 && allowRetry && cachedRefresh && !path.startsWith('/api/auth/')) {
+  if (res.status === 401 && allowRetry && !isAuthBypass && cachedRefresh) {
     const nextToken = await refreshAccessToken();
     if (nextToken) return request<T>(path, options, false);
   }

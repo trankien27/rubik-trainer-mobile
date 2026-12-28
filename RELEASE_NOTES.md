@@ -1,3 +1,8 @@
+## v1.1.1
+- Khắc phục triệt để lỗi hay bị đăng xuất trên Mobile: tự động refresh token khi gọi /api/auth/me.
+- Bổ sung khóa single-flight refresh token chống đụng độ khi nhiều request chạy song song.
+- Chủ động gia hạn JWT trước khi hết hạn cho cả REST API, SignalR Solo 1v1 và khi mở lại app từ nền.
+
 ## v1.1.0
 - Thêm nút "Hủy xem đề (Esc)" khi đang đếm ngược 15s Inspection ở cả màn Bấm giờ và Daily Ao5.
 - Bổ sung cảnh báo rung + màu sắc chuẩn WCA ở mốc 8 giây và 12 giây.
