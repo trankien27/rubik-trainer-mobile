@@ -27,10 +27,12 @@ const STORAGE_KEY = 'rt_mobile_cfop_splits_v1';
 const SPLIT_DEBOUNCE_MS = 260;
 
 interface CfopSplitPanelProps {
+  inspectionEnabled: boolean;
   hapticEnabled: boolean;
+  hideHudRunning: boolean;
 }
 
-type SplitStatus = 'idle' | 'holding' | 'ready' | 'running';
+type SplitStatus = 'idle' | 'inspecting' | 'holding' | 'ready' | 'running';
 
 function flattenCases(cat: 'oll' | 'pll'): CfopCase[] {
   const out: CfopCase[] = [];
@@ -47,11 +49,17 @@ for (const c of [...ALL_OLL_CASES, ...ALL_PLL_CASES]) {
   CASE_IMG_BY_CODE[c.code] = c.image;
 }
 
-export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
+export function CfopSplitPanel({
+  inspectionEnabled,
+  hapticEnabled,
+  hideHudRunning,
+}: CfopSplitPanelProps) {
   const t = useTheme();
   const [scramble, setScramble] = useState(() => generateScramble3x3());
   const [solves, setSolves] = useState<CfopSplitSolve[]>([]);
   const [status, setStatus] = useState<SplitStatus>('idle');
+  const [inspectionLeft, setInspectionLeft] = useState(15);
+  const [inspectionStage, setInspectionStage] = useState<'normal' | 'warn8' | 'warn12'>('normal');
   const [phaseIdx, setPhaseIdx] = useState(0);
   const [currentSplitMs, setCurrentSplitMs] = useState(0);
   const [totalMs, setTotalMs] = useState(0);
@@ -72,6 +80,10 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
   const lastTapRef = useRef(0);
   const splitsRef = useRef<number[]>([]);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inspIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const inspStartRef = useRef(0);
+  const fired8Ref = useRef(false);
+  const fired12Ref = useRef(false);
   const rafRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -105,6 +117,10 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
       clearTimeout(holdTimerRef.current);
       holdTimerRef.current = null;
     }
+    if (inspIntervalRef.current) {
+      clearInterval(inspIntervalRef.current);
+      inspIntervalRef.current = null;
+    }
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -118,7 +134,12 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
     statusRef.current = 'idle';
     phaseIdxRef.current = 0;
     splitsRef.current = [];
+    inspStartRef.current = 0;
+    fired8Ref.current = false;
+    fired12Ref.current = false;
     setStatus('idle');
+    setInspectionLeft(15);
+    setInspectionStage('normal');
     setPhaseIdx(0);
     setActiveSplits([]);
     setCurrentSplitMs(0);
@@ -185,6 +206,35 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
       return;
     }
 
+    if (statusRef.current === 'idle' && inspectionEnabled) {
+      inspStartRef.current = now;
+      fired8Ref.current = false;
+      fired12Ref.current = false;
+      setInspectionLeft(15);
+      setInspectionStage('normal');
+      statusRef.current = 'inspecting';
+      setStatus('inspecting');
+      if (hapticEnabled) Haptics.selectionAsync().catch(() => {});
+      if (inspIntervalRef.current) clearInterval(inspIntervalRef.current);
+      inspIntervalRef.current = setInterval(() => {
+        const sec = (Date.now() - inspStartRef.current) / 1000;
+        setInspectionLeft(Math.ceil(15 - sec));
+        if (sec >= 8 && !fired8Ref.current) {
+          fired8Ref.current = true;
+          setInspectionStage('warn8');
+          if (hapticEnabled) Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+        }
+        if (sec >= 12 && !fired12Ref.current) {
+          fired12Ref.current = true;
+          setInspectionStage('warn12');
+          if (hapticEnabled) {
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+          }
+        }
+      }, 100);
+      return;
+    }
+
     statusRef.current = 'holding';
     setStatus('holding');
     if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
@@ -197,7 +247,7 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
         }
       }
     }, 280);
-  }, [hapticEnabled, persist, scramble, solves, stopLoops]);
+  }, [hapticEnabled, inspectionEnabled, persist, scramble, solves, stopLoops]);
 
   const handlePressOut = useCallback(() => {
     if (holdTimerRef.current) {
@@ -205,6 +255,12 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
       holdTimerRef.current = null;
     }
     if (statusRef.current === 'ready') {
+      if (inspIntervalRef.current) {
+        clearInterval(inspIntervalRef.current);
+        inspIntervalRef.current = null;
+      }
+      inspStartRef.current = 0;
+      setInspectionStage('normal');
       const now = Date.now();
       solveStartRef.current = now;
       phaseStartRef.current = now;
@@ -219,8 +275,9 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
       setTotalMs(0);
       startTickLoop();
     } else if (statusRef.current === 'holding') {
-      statusRef.current = 'idle';
-      setStatus('idle');
+      const nextSt: SplitStatus = inspStartRef.current > 0 ? 'inspecting' : 'idle';
+      statusRef.current = nextSt;
+      setStatus(nextSt);
     }
   }, [startTickLoop]);
 
@@ -239,22 +296,34 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
   }, [pickerQuery, pickerTarget]);
 
   const displayMainTime =
-    status === 'running'
-      ? formatMs(totalMs)
-      : status === 'holding' || status === 'ready'
-        ? '0.00'
-        : latest
-          ? formatMs(latest.totalMs)
-          : '0.00';
+    status === 'inspecting'
+      ? inspectionLeft <= -2
+        ? 'DNF'
+        : inspectionLeft <= 0
+          ? '+2'
+          : `${inspectionLeft}`
+      : status === 'running'
+        ? hideHudRunning
+          ? '•••'
+          : formatMs(totalMs)
+        : status === 'holding' || status === 'ready'
+          ? '0.00'
+          : latest
+            ? formatMs(latest.totalMs)
+            : '0.00';
 
   const timeColor =
     status === 'holding'
       ? t.red
       : status === 'ready'
         ? t.green
-        : status === 'running'
-          ? activePhase.color
-          : t.ink;
+        : status === 'inspecting'
+          ? inspectionStage === 'warn12'
+            ? t.red
+            : t.orange
+          : status === 'running'
+            ? activePhase.color
+            : t.ink;
 
   const displayedSplits =
     status === 'running'
@@ -380,14 +449,16 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
           </Text>
         </Pressable>
 
-        {status === 'running' ? (
+        {status === 'running' || status === 'inspecting' ? (
           <View style={styles.cancelWrap}>
             <Pressable
               style={[styles.cancelBtn, { backgroundColor: t.redSoft, borderColor: t.redBorder }]}
               onPress={cancelRun}
             >
               <X size={14} color={t.red} />
-              <Text style={{ fontSize: 12.5, fontWeight: '800', color: t.red }}>Hủy lượt đo</Text>
+              <Text style={{ fontSize: 12.5, fontWeight: '800', color: t.red }}>
+                {status === 'inspecting' ? 'Hủy xem đề (Esc)' : 'Hủy lượt đo'}
+              </Text>
             </Pressable>
           </View>
         ) : null}

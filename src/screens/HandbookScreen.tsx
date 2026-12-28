@@ -24,7 +24,9 @@ const ALG_PRACTICE_KEY = 'rt_mobile_alg_practice_v1';
 
 interface HandbookScreenProps {
   isLoggedIn: boolean;
+  inspectionEnabled: boolean;
   hapticEnabled: boolean;
+  hideHudRunning: boolean;
   learnedIds: Set<string>;
   onToggleLearned: (caseId: string, category: CfopCategoryKey) => void;
 }
@@ -33,7 +35,9 @@ type FlatCase = CfopCase & { groupTitle: string };
 
 export function HandbookScreen({
   isLoggedIn,
+  inspectionEnabled,
   hapticEnabled,
+  hideHudRunning,
   learnedIds,
   onToggleLearned,
 }: HandbookScreenProps) {
@@ -154,7 +158,11 @@ export function HandbookScreen({
       </View>
 
       {subMode === 'splits' ? (
-        <CfopSplitPanel hapticEnabled={hapticEnabled} />
+        <CfopSplitPanel
+          inspectionEnabled={inspectionEnabled}
+          hapticEnabled={hapticEnabled}
+          hideHudRunning={hideHudRunning}
+        />
       ) : (
         <>
           {/* Category Segmented Control */}

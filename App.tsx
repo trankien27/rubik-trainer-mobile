@@ -681,7 +681,9 @@ function AppShell() {
           ) : activeTab === 'handbook' ? (
             <HandbookScreen
               isLoggedIn={Boolean(user)}
+              inspectionEnabled={inspectionEnabled}
               hapticEnabled={hapticEnabled}
+              hideHudRunning={hideHudRunning}
               learnedIds={learnedIds}
               onToggleLearned={handleToggleLearned}
             />

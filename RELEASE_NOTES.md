@@ -1,3 +1,7 @@
+## v1.2.2
+- Đồng bộ cài đặt WCA Timer sang màn Đo 4 pha CFOP: hỗ trợ đếm ngược 15s xem đề (có cảnh báo rung mốc 8s/12s và nút Hủy xem đề Esc).
+- Hỗ trợ chế độ Ẩn thời gian khi đang giải trong màn Đo 4 pha CFOP.
+
 ## v1.2.1
 - Bổ sung gắn công thức OLL / PLL trực tiếp cho từng lượt đo 4 pha bằng bộ chọn lưới hình ảnh (57 OLL, 21 PLL).
 - Thêm bảng Ranking OLL chậm nhất và Ranking PLL chậm nhất (TB, Best, Worst, số lượt) để tìm nhanh case cần luyện thêm.
