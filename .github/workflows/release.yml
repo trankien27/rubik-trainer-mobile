@@ -128,6 +128,32 @@ jobs:
     if: always() && (needs.build-android.result == 'success' || needs.build-ios.result == 'success')
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Extract Release Notes
+        run: |
+          TAG_NAME="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "TAG_NAME=${TAG_NAME}" >> "$GITHUB_ENV"
+          if [ -f RELEASE_NOTES.md ]; then
+            awk -v tag="## ${TAG_NAME}" '
+              $0 == tag { found=1; next }
+              /^## / && found { exit }
+              found { print }
+            ' RELEASE_NOTES.md > release-notes.txt
+          fi
+          if [ ! -s release-notes.txt ]; then
+            PREV_TAG=$(git describe --tags --abbrev=0 "${TAG_NAME}^" 2>/dev/null || echo "")
+            if [ -n "$PREV_TAG" ]; then
+              git log "${PREV_TAG}..${TAG_NAME}" --pretty=format:"- %s" > release-notes.txt
+            else
+              git log -n 5 --pretty=format:"- %s" > release-notes.txt
+            fi
+          fi
+          cat release-notes.txt
+
       - name: Download Android APK
         uses: actions/download-artifact@v4
         continue-on-error: true
@@ -145,7 +171,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
-          name: RubikTrainer Mobile ${{ github.event.inputs.tag || github.ref_name }}
-          generate_release_notes: true
+          tag_name: ${{ env.TAG_NAME }}
+          name: RubikTrainer Mobile ${{ env.TAG_NAME }}
+          body_path: release-notes.txt
           files: release-assets/*
