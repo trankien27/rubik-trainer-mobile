@@ -1,16 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
+  Image,
   Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
-import { BarChart3, RotateCw, Sparkles, Trash2, X } from 'lucide-react-native';
+import { BarChart3, RotateCw, Search, Sparkles, Tag, Trash2, X } from 'lucide-react-native';
+import { CFOP_HANDBOOK, type CfopCase } from '../data/cfopHandbook';
+import { CFOP_IMAGES } from '../data/cfopImages';
 import {
   analyzeCfopSplits,
   CFOP_PHASES,
@@ -28,16 +32,38 @@ interface CfopSplitPanelProps {
 
 type SplitStatus = 'idle' | 'holding' | 'ready' | 'running';
 
+function flattenCases(cat: 'oll' | 'pll'): CfopCase[] {
+  const out: CfopCase[] = [];
+  for (const g of CFOP_HANDBOOK[cat] || []) {
+    for (const c of g.cases) out.push(c);
+  }
+  return out;
+}
+
+const ALL_OLL_CASES = flattenCases('oll');
+const ALL_PLL_CASES = flattenCases('pll');
+const CASE_IMG_BY_CODE: Record<string, string> = {};
+for (const c of [...ALL_OLL_CASES, ...ALL_PLL_CASES]) {
+  CASE_IMG_BY_CODE[c.code] = c.image;
+}
+
 export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
   const t = useTheme();
   const [scramble, setScramble] = useState(() => generateScramble3x3());
   const [solves, setSolves] = useState<CfopSplitSolve[]>([]);
   const [status, setStatus] = useState<SplitStatus>('idle');
-  const [phaseIdx, setPhaseIdx] = useState(0); // 0=Cross, 1=F2L, 2=OLL, 3=PLL
+  const [phaseIdx, setPhaseIdx] = useState(0);
   const [currentSplitMs, setCurrentSplitMs] = useState(0);
   const [totalMs, setTotalMs] = useState(0);
   const [activeSplits, setActiveSplits] = useState<number[]>([]);
   const [analysisOpen, setAnalysisOpen] = useState(false);
+
+  // Visual OLL / PLL Case Picker state
+  const [pickerTarget, setPickerTarget] = useState<{
+    solveId: string;
+    kind: 'oll' | 'pll';
+  } | null>(null);
+  const [pickerQuery, setPickerQuery] = useState('');
 
   const statusRef = useRef<SplitStatus>('idle');
   const phaseIdxRef = useRef(0);
@@ -56,10 +82,23 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
       .catch(() => {});
   }, []);
 
-  const persist = (next: CfopSplitSolve[]) => {
+  const persist = useCallback((next: CfopSplitSolve[]) => {
     setSolves(next);
     AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
-  };
+  }, []);
+
+  const tagSolveCase = useCallback(
+    (solveId: string, kind: 'oll' | 'pll', code: string | null) => {
+      const next = solves.map((s) => {
+        if (s.id !== solveId) return s;
+        return kind === 'oll' ? { ...s, ollCaseCode: code } : { ...s, pllCaseCode: code };
+      });
+      persist(next);
+      setPickerTarget(null);
+      setPickerQuery('');
+    },
+    [persist, solves]
+  );
 
   const stopLoops = useCallback(() => {
     if (holdTimerRef.current) {
@@ -101,7 +140,6 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
     const now = Date.now();
 
     if (statusRef.current === 'running') {
-      // Debounce double taps when slapping screen
       if (now - lastTapRef.current < SPLIT_DEBOUNCE_MS) return;
       lastTapRef.current = now;
 
@@ -111,7 +149,6 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
       setActiveSplits(nextSplits);
 
       if (phaseIdxRef.current < 3) {
-        // Advance to next CFOP phase (Cross -> F2L -> OLL -> PLL)
         phaseIdxRef.current += 1;
         phaseStartRef.current = now;
         setPhaseIdx(phaseIdxRef.current);
@@ -120,7 +157,6 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
         }
       } else {
-        // Finished PLL -> complete 4-phase solve
         stopLoops();
         statusRef.current = 'idle';
         setStatus('idle');
@@ -139,6 +175,8 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
           ollMs,
           pllMs,
           totalMs: sumMs,
+          ollCaseCode: null,
+          pllCaseCode: null,
           createdAt: new Date().toISOString(),
         };
         persist([entry, ...solves].slice(0, 100));
@@ -147,7 +185,6 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
       return;
     }
 
-    // Idle -> Hold 280ms to ready
     statusRef.current = 'holding';
     setStatus('holding');
     if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
@@ -160,7 +197,7 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
         }
       }
     }, 280);
-  }, [hapticEnabled, scramble, solves, stopLoops]);
+  }, [hapticEnabled, persist, scramble, solves, stopLoops]);
 
   const handlePressOut = useCallback(() => {
     if (holdTimerRef.current) {
@@ -190,6 +227,16 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
   const summary = useMemo(() => analyzeCfopSplits(solves), [solves]);
   const latest = solves[0] ?? null;
   const activePhase = CFOP_PHASES[phaseIdx] ?? CFOP_PHASES[0];
+
+  const pickerCases = useMemo(() => {
+    if (!pickerTarget) return [];
+    const base = pickerTarget.kind === 'oll' ? ALL_OLL_CASES : ALL_PLL_CASES;
+    const q = pickerQuery.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (c) => c.code.toLowerCase().includes(q) || c.label.toLowerCase().includes(q)
+    );
+  }, [pickerQuery, pickerTarget]);
 
   const displayMainTime =
     status === 'running'
@@ -258,24 +305,58 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
                 {p.label}
               </Text>
               <Text style={[styles.phaseVal, { fontFamily: t.mono, color: t.ink }]}>
-                {isCurrent
-                  ? formatMs(currentSplitMs)
-                  : val != null
-                    ? formatMs(val)
-                    : '—'}
+                {isCurrent ? formatMs(currentSplitMs) : val != null ? formatMs(val) : '—'}
               </Text>
             </View>
           );
         })}
       </View>
 
+      {/* Quick OLL & PLL Tag Bar for Latest Solve */}
+      {latest && status !== 'running' ? (
+        <View style={styles.tagRow}>
+          <Pressable
+            style={[
+              styles.tagBtn,
+              {
+                backgroundColor: latest.ollCaseCode ? t.yellowSoft : t.surface,
+                borderColor: latest.ollCaseCode ? '#eab308' : t.border,
+              },
+            ]}
+            onPress={() => {
+              setPickerQuery('');
+              setPickerTarget({ solveId: latest.id, kind: 'oll' });
+            }}
+          >
+            <Tag size={12} color={latest.ollCaseCode ? '#ca8a04' : t.muted} />
+            <Text style={[styles.tagBtnText, { color: t.ink }]} numberOfLines={1}>
+              OLL: {latest.ollCaseCode || 'Chọn case ▾'}
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[
+              styles.tagBtn,
+              {
+                backgroundColor: latest.pllCaseCode ? t.redSoft : t.surface,
+                borderColor: latest.pllCaseCode ? t.redBorder : t.border,
+              },
+            ]}
+            onPress={() => {
+              setPickerQuery('');
+              setPickerTarget({ solveId: latest.id, kind: 'pll' });
+            }}
+          >
+            <Tag size={12} color={latest.pllCaseCode ? t.red : t.muted} />
+            <Text style={[styles.tagBtnText, { color: t.ink }]} numberOfLines={1}>
+              PLL: {latest.pllCaseCode || 'Chọn case ▾'}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
       {/* Main Split Touch Pad */}
       <View style={styles.padWrap}>
-        <Pressable
-          style={styles.pad}
-          onPressIn={handlePressIn}
-          onPressOut={handlePressOut}
-        >
+        <Pressable style={styles.pad} onPressIn={handlePressIn} onPressOut={handlePressOut}>
           {status === 'running' ? (
             <View style={[styles.activeBadge, { backgroundColor: activePhase.color }]}>
               <Text style={styles.activeBadgeText}>
@@ -312,7 +393,7 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
         ) : null}
       </View>
 
-      {/* Stacked Ratio Bar + Summary Card (tap to open full analytics modal) */}
+      {/* Stacked Ratio Bar + Summary Card */}
       <Pressable
         style={[styles.summaryCard, { backgroundColor: t.surface, borderColor: t.border }]}
         onPress={() => setAnalysisOpen(true)}
@@ -323,16 +404,15 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <BarChart3 size={14} color={t.blue} />
                 <Text style={{ fontSize: 12, fontWeight: '800', color: t.ink }}>
-                  Phân tích ({summary.count} lượt) · PB tiềm năng{' '}
+                  Phân tích ({summary.count}) · PB tiềm năng{' '}
                   <Text style={{ fontFamily: t.mono, color: t.green }}>
                     {formatMs(summary.potentialPbMs)}s
                   </Text>
                 </Text>
               </View>
-              <Text style={{ fontSize: 11.5, fontWeight: '800', color: t.blue }}>Chi tiết →</Text>
+              <Text style={{ fontSize: 11.5, fontWeight: '800', color: t.blue }}>Ranking →</Text>
             </View>
 
-            {/* Stacked 4-color bar */}
             <View style={styles.stackedBar}>
               {summary.phases.map((p) => (
                 <View
@@ -347,24 +427,99 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
             </View>
 
             {summary.bottleneck ? (
-              <Text style={{ fontSize: 11.5, color: t.orange, fontWeight: '700', marginTop: 6 }} numberOfLines={1}>
+              <Text
+                style={{ fontSize: 11.5, color: t.orange, fontWeight: '700', marginTop: 6 }}
+                numberOfLines={1}
+              >
                 ⚠ Điểm nghẽn: {summary.bottleneck.meta.label} chiếm{' '}
                 {summary.bottleneck.actualPct.toFixed(0)}% (chuẩn {summary.bottleneck.meta.idealPct}%)
               </Text>
             ) : (
               <Text style={{ fontSize: 11.5, color: t.green, fontWeight: '700', marginTop: 6 }}>
-                ✓ Tỷ lệ 4 pha CFOP của bạn đang rất cân bằng!
+                ✓ Tỷ lệ 4 pha CFOP đang rất cân bằng!
               </Text>
             )}
           </>
         ) : (
           <Text style={{ fontSize: 12, color: t.muted, textAlign: 'center', fontWeight: '600' }}>
-            Hoàn thành lượt đo 4 pha đầu tiên để xem phân tích điểm nghẽn &amp; PB tiềm năng.
+            Đo lượt đầu tiên + gắn case OLL/PLL để xem Ranking case chậm nhất.
           </Text>
         )}
       </Pressable>
 
-      {/* Detailed CFOP Split Analytics Modal */}
+      {/* Visual OLL / PLL Case Picker Modal */}
+      <Modal
+        visible={Boolean(pickerTarget)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPickerTarget(null)}
+      >
+        <Pressable style={styles.sheetBackdrop} onPress={() => setPickerTarget(null)}>
+          <Pressable
+            style={[styles.sheet, { backgroundColor: t.surface }]}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <View style={[styles.handle, { backgroundColor: t.borderStrong }]} />
+            <View style={styles.sheetHead}>
+              <Text style={[styles.sheetTitle, { color: t.ink }]}>
+                Chọn công thức {pickerTarget?.kind.toUpperCase()} cho lượt này
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+                {pickerTarget ? (
+                  <Pressable onPress={() => tagSolveCase(pickerTarget.solveId, pickerTarget.kind, null)}>
+                    <Text style={{ fontSize: 12.5, fontWeight: '800', color: t.red }}>Bỏ gắn</Text>
+                  </Pressable>
+                ) : null}
+                <Pressable onPress={() => setPickerTarget(null)}>
+                  <X size={18} color={t.muted} />
+                </Pressable>
+              </View>
+            </View>
+
+            <View style={[styles.searchBox, { backgroundColor: t.bg, borderColor: t.border }]}>
+              <Search size={14} color={t.muted} />
+              <TextInput
+                style={{ flex: 1, fontSize: 13, color: t.ink }}
+                placeholder={`Tìm nhanh mã ${pickerTarget?.kind.toUpperCase()}...`}
+                placeholderTextColor={t.muted}
+                value={pickerQuery}
+                onChangeText={setPickerQuery}
+              />
+            </View>
+
+            <FlatList
+              data={pickerCases}
+              numColumns={4}
+              keyExtractor={(c) => c.id}
+              columnWrapperStyle={{ gap: 8 }}
+              contentContainerStyle={{ gap: 8, paddingBottom: 24 }}
+              renderItem={({ item }) => {
+                const imgSrc = CFOP_IMAGES[item.image];
+                return (
+                  <Pressable
+                    style={[styles.pickTile, { backgroundColor: t.bg, borderColor: t.border }]}
+                    onPress={() => {
+                      if (pickerTarget) tagSolveCase(pickerTarget.solveId, pickerTarget.kind, item.code);
+                    }}
+                  >
+                    {imgSrc ? (
+                      <Image source={imgSrc} style={{ width: 46, height: 46 }} resizeMode="contain" />
+                    ) : null}
+                    <Text
+                      style={{ fontFamily: t.mono, fontSize: 11, fontWeight: '800', color: t.ink, marginTop: 3 }}
+                      numberOfLines={1}
+                    >
+                      {item.code}
+                    </Text>
+                  </Pressable>
+                );
+              }}
+            />
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Detailed CFOP Split Analytics + Slowest OLL/PLL Ranking Modal */}
       <Modal
         visible={analysisOpen}
         transparent
@@ -379,7 +534,7 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
             <View style={[styles.handle, { backgroundColor: t.borderStrong }]} />
             <View style={styles.sheetHead}>
               <Text style={[styles.sheetTitle, { color: t.ink }]}>
-                Phân tích chuyên sâu 4 pha CFOP
+                Phân tích &amp; Ranking OLL / PLL chậm nhất
               </Text>
               <Pressable onPress={() => setAnalysisOpen(false)}>
                 <Text style={{ fontSize: 13.5, fontWeight: '800', color: t.blue }}>Xong</Text>
@@ -387,7 +542,7 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
             </View>
 
             {summary ? (
-              <ScrollView contentContainerStyle={{ paddingBottom: 24, gap: 12 }}>
+              <ScrollView contentContainerStyle={{ paddingBottom: 28, gap: 12 }}>
                 {/* KPI Strip */}
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   <View style={[styles.kpiBox, { backgroundColor: t.bg, borderColor: t.border }]}>
@@ -421,7 +576,7 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
                       <Sparkles size={14} color={t.orange} />
                       <Text style={{ fontSize: 12, fontWeight: '800', color: t.orange }}>
-                        ĐIỂM NGHẼN LỚN NHẤT: {summary.bottleneck.meta.label.toUpperCase()} (MẤT THỪA ~
+                        ĐIỂM NGHẼN: {summary.bottleneck.meta.label.toUpperCase()} (MẤT THỪA ~
                         {formatMs(summary.bottleneck.extraMs)}s)
                       </Text>
                     </View>
@@ -431,8 +586,89 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
                   </View>
                 ) : null}
 
+                {/* Ranking Slowest OLL */}
+                <View style={{ gap: 7 }}>
+                  <Text style={[styles.kicker, { color: '#ca8a04' }]}>
+                    RANKING OLL CHẬM NHẤT ({summary.slowestOll.length} CASE ĐÃ GẮN)
+                  </Text>
+                  {summary.slowestOll.length > 0 ? (
+                    summary.slowestOll.slice(0, 8).map((r, i) => {
+                      const img = CASE_IMG_BY_CODE[r.code]
+                        ? CFOP_IMAGES[CASE_IMG_BY_CODE[r.code]]
+                        : undefined;
+                      return (
+                        <View
+                          key={`oll-${r.code}`}
+                          style={[styles.rankRow, { backgroundColor: t.bg, borderColor: t.border }]}
+                        >
+                          <Text style={{ fontFamily: t.mono, fontWeight: '900', color: i === 0 ? t.red : t.muted, width: 24 }}>
+                            #{i + 1}
+                          </Text>
+                          {img ? <Image source={img} style={{ width: 32, height: 32 }} resizeMode="contain" /> : null}
+                          <View style={{ flex: 1 }}>
+                            <Text style={{ fontFamily: t.mono, fontSize: 13, fontWeight: '800', color: t.ink }}>
+                              OLL {r.code}
+                            </Text>
+                            <Text style={{ fontSize: 10.5, color: t.muted }}>
+                              {r.count} lượt · Best {formatMs(r.bestMs)}s · Worst {formatMs(r.worstMs)}s
+                            </Text>
+                          </View>
+                          <Text style={{ fontFamily: t.mono, fontSize: 14, fontWeight: '900', color: t.orange }}>
+                            {formatMs(r.avgMs)}s
+                          </Text>
+                        </View>
+                      );
+                    })
+                  ) : (
+                    <Text style={{ fontSize: 12, color: t.muted }}>
+                      Chưa có lượt nào gắn mã OLL — bấm "OLL: Chọn case" sau khi giải để xếp hạng.
+                    </Text>
+                  )}
+                </View>
+
+                {/* Ranking Slowest PLL */}
+                <View style={{ gap: 7 }}>
+                  <Text style={[styles.kicker, { color: t.red }]}>
+                    RANKING PLL CHẬM NHẤT ({summary.slowestPll.length} CASE ĐÃ GẮN)
+                  </Text>
+                  {summary.slowestPll.length > 0 ? (
+                    summary.slowestPll.slice(0, 8).map((r, i) => {
+                      const img = CASE_IMG_BY_CODE[r.code]
+                        ? CFOP_IMAGES[CASE_IMG_BY_CODE[r.code]]
+                        : undefined;
+                      return (
+                        <View
+                          key={`pll-${r.code}`}
+                          style={[styles.rankRow, { backgroundColor: t.bg, borderColor: t.border }]}
+                        >
+                          <Text style={{ fontFamily: t.mono, fontWeight: '900', color: i === 0 ? t.red : t.muted, width: 24 }}>
+                            #{i + 1}
+                          </Text>
+                          {img ? <Image source={img} style={{ width: 32, height: 32 }} resizeMode="contain" /> : null}
+                          <View style={{ flex: 1 }}>
+                            <Text style={{ fontFamily: t.mono, fontSize: 13, fontWeight: '800', color: t.ink }}>
+                              PLL {r.code}
+                            </Text>
+                            <Text style={{ fontSize: 10.5, color: t.muted }}>
+                              {r.count} lượt · Best {formatMs(r.bestMs)}s · Worst {formatMs(r.worstMs)}s
+                            </Text>
+                          </View>
+                          <Text style={{ fontFamily: t.mono, fontSize: 14, fontWeight: '900', color: t.red }}>
+                            {formatMs(r.avgMs)}s
+                          </Text>
+                        </View>
+                      );
+                    })
+                  ) : (
+                    <Text style={{ fontSize: 12, color: t.muted }}>
+                      Chưa có lượt nào gắn mã PLL — bấm "PLL: Chọn case" sau khi giải để xếp hạng.
+                    </Text>
+                  )}
+                </View>
+
                 {/* 4 Phase Breakdown */}
-                <View style={{ gap: 8 }}>
+                <Text style={[styles.kicker, { color: t.muted }]}>TỶ TRỌNG 4 PHA</Text>
+                <View style={{ gap: 7 }}>
                   {summary.phases.map((p) => (
                     <View
                       key={p.meta.key}
@@ -474,6 +710,32 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
                         <Text style={{ fontFamily: t.mono, fontSize: 11, color: t.muted, marginTop: 2 }}>
                           C:{formatMs(item.crossMs)} · F:{formatMs(item.f2lMs)} · O:{formatMs(item.ollMs)} · P:{formatMs(item.pllMs)}
                         </Text>
+                        <View style={{ flexDirection: 'row', gap: 6, marginTop: 5 }}>
+                          <Pressable
+                            style={[styles.tinyTag, { backgroundColor: t.surface, borderColor: t.border }]}
+                            onPress={() => {
+                              setAnalysisOpen(false);
+                              setPickerQuery('');
+                              setPickerTarget({ solveId: item.id, kind: 'oll' });
+                            }}
+                          >
+                            <Text style={{ fontSize: 10.5, fontWeight: '700', color: t.ink }}>
+                              OLL: {item.ollCaseCode || '+ Gắn'}
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            style={[styles.tinyTag, { backgroundColor: t.surface, borderColor: t.border }]}
+                            onPress={() => {
+                              setAnalysisOpen(false);
+                              setPickerQuery('');
+                              setPickerTarget({ solveId: item.id, kind: 'pll' });
+                            }}
+                          >
+                            <Text style={{ fontSize: 10.5, fontWeight: '700', color: t.ink }}>
+                              PLL: {item.pllCaseCode || '+ Gắn'}
+                            </Text>
+                          </Pressable>
+                        </View>
                       </View>
                       <Pressable
                         style={[styles.delBtn, { backgroundColor: t.redSoft }]}
@@ -499,112 +761,54 @@ export function CfopSplitPanel({ hapticEnabled }: CfopSplitPanelProps) {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  card: {
-    marginHorizontal: 14,
-    borderWidth: 1,
-    borderRadius: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-  },
-  cardTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 6,
-  },
+  card: { marginHorizontal: 14, borderWidth: 1, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 11 },
+  cardTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
   kicker: { fontSize: 9.5, fontWeight: '800', letterSpacing: 0.5 },
-  miniBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-  },
+  miniBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4 },
   scrambleText: { fontSize: 15.5, fontWeight: '700', lineHeight: 23, textAlign: 'center' },
-  phaseRow: {
-    flexDirection: 'row',
-    gap: 6,
-    marginHorizontal: 14,
-    marginTop: 8,
-  },
-  phaseBox: {
-    flex: 1,
-    borderRadius: 12,
-    paddingVertical: 7,
-    paddingHorizontal: 4,
-    alignItems: 'center',
-  },
+  phaseRow: { flexDirection: 'row', gap: 6, marginHorizontal: 14, marginTop: 8 },
+  phaseBox: { flex: 1, borderRadius: 12, paddingVertical: 7, paddingHorizontal: 4, alignItems: 'center' },
   phaseDot: { width: 7, height: 7, borderRadius: 4 },
   phaseLabel: { fontSize: 10, fontWeight: '800', marginTop: 3 },
   phaseVal: { fontSize: 12.5, fontWeight: '800', marginTop: 1 },
+  tagRow: { flexDirection: 'row', gap: 8, marginHorizontal: 14, marginTop: 8 },
+  tagBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 11,
+    minHeight: 36,
+    paddingHorizontal: 10,
+  },
+  tagBtnText: { fontSize: 12, fontWeight: '800' },
   padWrap: { flex: 1, position: 'relative' },
   pad: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 },
-  activeBadge: {
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    marginBottom: 8,
-  },
+  activeBadge: { borderRadius: 999, paddingHorizontal: 12, paddingVertical: 4, marginBottom: 8 },
   activeBadgeText: { fontSize: 10.5, fontWeight: '900', color: '#ffffff', letterSpacing: 0.5 },
   bigTime: { fontSize: 64, fontWeight: '800', letterSpacing: -2.2 },
   hint: { fontSize: 12, fontWeight: '600', textAlign: 'center', marginTop: 8, lineHeight: 17 },
   cancelWrap: { position: 'absolute', bottom: 14, left: 0, right: 0, alignItems: 'center' },
-  cancelBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 14,
-    minHeight: 36,
-  },
-  summaryCard: {
-    marginHorizontal: 14,
-    marginBottom: 8,
-    borderWidth: 1,
-    borderRadius: 16,
-    padding: 12,
-  },
+  cancelBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, minHeight: 36 },
+  summaryCard: { marginHorizontal: 14, marginBottom: 8, borderWidth: 1, borderRadius: 16, padding: 12 },
   summaryTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
-  stackedBar: {
-    height: 10,
-    borderRadius: 999,
-    overflow: 'hidden',
-    flexDirection: 'row',
-    gap: 2,
-  },
-  sheetBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
-  sheet: {
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    maxHeight: '82%',
-  },
+  stackedBar: { height: 10, borderRadius: 999, overflow: 'hidden', flexDirection: 'row', gap: 2 },
+  sheetBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.48)', justifyContent: 'flex-end' },
+  sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 16, paddingTop: 10, maxHeight: '84%' },
   handle: { width: 38, height: 4, borderRadius: 2, alignSelf: 'center', marginBottom: 12 },
   sheetHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
   sheetTitle: { fontSize: 15, fontWeight: '800' },
+  searchBox: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: 11, paddingHorizontal: 10, minHeight: 38, marginBottom: 10 },
+  pickTile: { flex: 1, maxWidth: '23.5%', borderWidth: 1, borderRadius: 12, paddingVertical: 8, alignItems: 'center', justifyContent: 'center' },
   kpiBox: { flex: 1, borderWidth: 1, borderRadius: 12, paddingVertical: 8, alignItems: 'center' },
   kpiLabel: { fontSize: 9.5, fontWeight: '800', letterSpacing: 0.4 },
   kpiVal: { fontSize: 15, fontWeight: '900', marginTop: 2 },
   tipCard: { borderWidth: 1, borderRadius: 14, padding: 12 },
-  breakdownRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 10,
-    gap: 10,
-  },
-  histRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 10,
-    gap: 10,
-  },
+  rankRow: { flexDirection: 'row', alignItems: 'center', gap: 9, borderWidth: 1, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 8 },
+  breakdownRow: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 12, padding: 10, gap: 10 },
+  histRow: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 12, padding: 10, gap: 10 },
+  tinyTag: { borderWidth: 1, borderRadius: 7, paddingHorizontal: 8, paddingVertical: 3 },
   delBtn: { width: 34, height: 34, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
 });

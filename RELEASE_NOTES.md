@@ -1,3 +1,7 @@
+## v1.2.1
+- Bổ sung gắn công thức OLL / PLL trực tiếp cho từng lượt đo 4 pha bằng bộ chọn lưới hình ảnh (57 OLL, 21 PLL).
+- Thêm bảng Ranking OLL chậm nhất và Ranking PLL chậm nhất (TB, Best, Worst, số lượt) để tìm nhanh case cần luyện thêm.
+
 ## v1.2.0
 - Thêm tab luyện tập riêng "Đo 4 pha CFOP" (Cross → F2L → OLL → PLL) trong mục CFOP, tách biệt hoàn toàn không tính vào BXH.
 - Phân tích tỷ trọng màu 4 pha so với tỷ lệ vàng CFOP (12% / 50% / 16.5% / 21.5%), tự chỉ ra điểm nghẽn mất nhiều thời gian nhất & gợi ý luyện tập.
