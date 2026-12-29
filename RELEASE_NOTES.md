@@ -1,3 +1,9 @@
+## v1.3.0
+- Thêm tab "Khác" gom các tính năng phụ trợ riêng biệt (OLL + PLL Daily, Quản lý lượt giải, Đo 4 pha CFOP, Đồng bộ & Cập nhật).
+- Thêm tính năng OLL + PLL Daily: mỗi ngày random 1 cặp OLL + PLL chưa thuộc kèm Setup Scramble chuẩn, bấm giờ luyện tập và tự động đổi sang case chưa thuộc khác khi đánh dấu Đã thuộc (chuyển sang chế độ random kiểm tra khi đã thuộc hết).
+- Thêm màn hình Quản lý tất cả lượt giải Rubik từ mọi phiên với sắp xếp theo thời gian nhanh nhất / chậm nhất, lọc theo phiên và penalty, sửa +2/DNF hoặc xoá trực tiếp.
+- Nâng cấp cơ chế tải cập nhật APK: lưu cố định trong thư mục updates/, tự xoá file sau khi cài xong, giữ nguyên khi ấn "Để sau" và bật thẳng popup cài đặt ở lần mở app kế tiếp thay vì tải lại.
+
 ## v1.2.2
 - Đồng bộ cài đặt WCA Timer sang màn Đo 4 pha CFOP: hỗ trợ đếm ngược 15s xem đề (có cảnh báo rung mốc 8s/12s và nút Hủy xem đề Esc).
 - Hỗ trợ chế độ Ẩn thời gian khi đang giải trong màn Đo 4 pha CFOP.
