@@ -2,18 +2,25 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Image,
+  Linking,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Check, Play, RotateCcw, Search, X } from 'lucide-react-native';
+import { Check, ExternalLink, Play, PlayCircle, RotateCcw, Search, X } from 'lucide-react-native';
 import { CfopSplitPanel } from '../components/CfopSplitPanel';
 import { CFOP_HANDBOOK, type CfopCase, type CfopCategoryKey } from '../data/cfopHandbook';
 import { CFOP_IMAGES } from '../data/cfopImages';
+import {
+  formatTimestamp,
+  getCfopCaseReference,
+  getYouTubeWatchUrl,
+} from '../data/cfopReferences';
 import { useMobileWcaTimer } from '../hooks/useMobileWcaTimer';
 import { api } from '../lib/api';
 import { evaluateWcaAo5, formatAo5Value } from '../lib/ao5Utils';
@@ -115,6 +122,11 @@ export function HandbookScreen({
   const learnedCount = useMemo(
     () => allCases.filter((c) => learnedIds.has(c.id)).length,
     [allCases, learnedIds]
+  );
+
+  const selectedRef = useMemo(
+    () => (selected ? getCfopCaseReference(selected.id) : null),
+    [selected]
   );
 
   const closeModal = () => {
@@ -290,7 +302,7 @@ export function HandbookScreen({
               <Text style={[styles.modalGroup, { color: t.muted }]}>{selected.groupTitle}</Text>
 
               {!practiceMode ? (
-                <>
+                <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 460 }}>
                   <View style={[styles.modalPreviewWrap, { backgroundColor: t.bg, borderColor: t.border }]}>
                     {CFOP_IMAGES[selected.image] ? (
                       <Image
@@ -301,12 +313,76 @@ export function HandbookScreen({
                     ) : null}
                   </View>
 
-                  <Text style={[styles.modalAlgLabel, { color: t.muted }]}>CÔNG THỨC CHUẨN</Text>
+                  <Text style={[styles.modalAlgLabel, { color: t.muted }]}>
+                    CÔNG THỨC MẶC ĐỊNH{selectedRef?.standardCode ? ` · ${selectedRef.standardCode}` : ''}
+                  </Text>
                   <View style={[styles.modalAlgBox, { backgroundColor: t.bg, borderColor: t.border }]}>
                     <Text style={[styles.modalAlgText, { fontFamily: t.mono, color: t.ink }]}>
                       {selected.algorithm}
                     </Text>
                   </View>
+
+                  {selectedRef && selectedRef.altAlgorithms.length > 0 ? (
+                    <View style={{ marginBottom: 12, gap: 6 }}>
+                      <Text style={[styles.modalAlgLabel, { color: t.blue, marginBottom: 2 }]}>
+                        CÔNG THỨC MỞ RỘNG (FINGERTRICK)
+                      </Text>
+                      {selectedRef.altAlgorithms.map((alt, idx) => (
+                        <View
+                          key={`${selected.id}-alt-${idx}`}
+                          style={[
+                            styles.modalAlgBox,
+                            { backgroundColor: t.bg, borderColor: t.border, marginBottom: 0, paddingVertical: 8 },
+                          ]}
+                        >
+                          <Text style={{ fontSize: 10, fontWeight: '800', color: t.blue, marginBottom: 2 }}>
+                            {alt.label}
+                          </Text>
+                          <Text style={[styles.modalAlgText, { fontFamily: t.mono, color: t.ink, fontSize: 13.5 }]}>
+                            {alt.algorithm}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+
+                  {selectedRef?.video ? (
+                    <View style={{ gap: 6, marginBottom: 12 }}>
+                      <Pressable
+                        style={[
+                          styles.modalActionBtn,
+                          { backgroundColor: '#ef4444' },
+                        ]}
+                        onPress={() => {
+                          void Linking.openURL(getYouTubeWatchUrl(selectedRef.video));
+                        }}
+                      >
+                        <PlayCircle size={16} color="#ffffff" />
+                        <Text style={styles.modalActionText}>
+                          Video Fingertrick ({selectedRef.video.channel} · {formatTimestamp(selectedRef.video.startSec)})
+                        </Text>
+                        <ExternalLink size={13} color="#ffffff" />
+                      </Pressable>
+                      {selectedRef.secondaryVideo ? (
+                        <Pressable
+                          style={[
+                            styles.modalActionBtn,
+                            { backgroundColor: t.bg, borderWidth: 1, borderColor: t.border, minHeight: 38 },
+                          ]}
+                          onPress={() => {
+                            if (selectedRef.secondaryVideo) {
+                              void Linking.openURL(getYouTubeWatchUrl(selectedRef.secondaryVideo));
+                            }
+                          }}
+                        >
+                          <PlayCircle size={14} color={t.ink} />
+                          <Text style={[styles.modalActionText, { color: t.ink, fontSize: 12 }]}>
+                            Video tham chiếu khác ({selectedRef.secondaryVideo.channel} · {formatTimestamp(selectedRef.secondaryVideo.startSec)})
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  ) : null}
 
                   <View style={{ flexDirection: 'row', gap: 8 }}>
                     <Pressable
@@ -335,7 +411,7 @@ export function HandbookScreen({
                       </Text>
                     </Pressable>
                   </View>
-                </>
+                </ScrollView>
               ) : (
                 <>
                   <View style={[styles.modalAlgBox, { backgroundColor: t.bg, borderColor: t.border }]}>

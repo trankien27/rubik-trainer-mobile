@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Image,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,8 +13,10 @@ import {
   ArrowRight,
   BookOpen,
   Check,
+  ExternalLink,
   Eye,
   EyeOff,
+  PlayCircle,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -22,6 +25,11 @@ import {
 } from 'lucide-react-native';
 import type { CfopCategoryKey } from '../data/cfopHandbook';
 import { CFOP_IMAGES } from '../data/cfopImages';
+import {
+  formatTimestamp,
+  getCfopCaseReference,
+  getYouTubeWatchUrl,
+} from '../data/cfopReferences';
 import { useMobileWcaTimer } from '../hooks/useMobileWcaTimer';
 import { formatMs } from '../lib/cubeEngine';
 import {
@@ -135,6 +143,14 @@ export function DailyOllPllPanel({
 
   const ollEntry = dailyState ? OLL_BY_ID[dailyState.ollCaseId] ?? null : null;
   const pllEntry = dailyState ? PLL_BY_ID[dailyState.pllCaseId] ?? null : null;
+  const ollRef = useMemo(
+    () => (dailyState ? getCfopCaseReference(dailyState.ollCaseId) : null),
+    [dailyState]
+  );
+  const pllRef = useMemo(
+    () => (dailyState ? getCfopCaseReference(dailyState.pllCaseId) : null),
+    [dailyState]
+  );
   const isFullReviewMode = Boolean(dailyState?.ollReviewMode && dailyState?.pllReviewMode);
   const currentStep: DailyOllPllStep = dailyState?.step ?? 'setup';
 
@@ -541,6 +557,34 @@ export function DailyOllPllPanel({
                   </Text>
                 </View>
 
+                {ollRef && ollRef.altAlgorithms.length > 0 ? (
+                  <View style={[styles.singleSetupBox, { backgroundColor: t.orangeSoft, borderColor: t.orangeBorder }]}>
+                    <Text style={[styles.singleSetupLabel, { color: t.orange }]}>
+                      CÔNG THỨC MỞ RỘNG (FINGERTRICK)
+                    </Text>
+                    {ollRef.altAlgorithms.map((alt, i) => (
+                      <Text key={`m-oll-alt-${i}`} style={[styles.singleSetupVal, { fontFamily: t.mono, color: t.ink }]}>
+                        [{alt.label}] {alt.algorithm}
+                      </Text>
+                    ))}
+                  </View>
+                ) : null}
+
+                {ollRef?.video ? (
+                  <Pressable
+                    style={[styles.videoLinkBtn, { backgroundColor: '#ef4444' }]}
+                    onPress={() => {
+                      void Linking.openURL(getYouTubeWatchUrl(ollRef.video));
+                    }}
+                  >
+                    <PlayCircle size={15} color="#ffffff" />
+                    <Text style={styles.videoLinkText}>
+                      Xem Video Fingertrick ({ollRef.video.channel} · {formatTimestamp(ollRef.video.startSec)})
+                    </Text>
+                    <ExternalLink size={12} color="#ffffff" />
+                  </Pressable>
+                ) : null}
+
                 <View style={styles.repActionRow}>
                   <Pressable
                     style={[styles.repAddBtn, { backgroundColor: t.ink }]}
@@ -620,6 +664,34 @@ export function DailyOllPllPanel({
                     {pllSingleSetup}
                   </Text>
                 </View>
+
+                {pllRef && pllRef.altAlgorithms.length > 0 ? (
+                  <View style={[styles.singleSetupBox, { backgroundColor: t.blueSoft, borderColor: t.blue }]}>
+                    <Text style={[styles.singleSetupLabel, { color: t.blue }]}>
+                      CÔNG THỨC MỞ RỘNG (FINGERTRICK)
+                    </Text>
+                    {pllRef.altAlgorithms.map((alt, i) => (
+                      <Text key={`m-pll-alt-${i}`} style={[styles.singleSetupVal, { fontFamily: t.mono, color: t.ink }]}>
+                        [{alt.label}] {alt.algorithm}
+                      </Text>
+                    ))}
+                  </View>
+                ) : null}
+
+                {pllRef?.video ? (
+                  <Pressable
+                    style={[styles.videoLinkBtn, { backgroundColor: '#ef4444' }]}
+                    onPress={() => {
+                      void Linking.openURL(getYouTubeWatchUrl(pllRef.video));
+                    }}
+                  >
+                    <PlayCircle size={15} color="#ffffff" />
+                    <Text style={styles.videoLinkText}>
+                      Xem Video Fingertrick ({pllRef.video.channel} · {formatTimestamp(pllRef.video.startSec)})
+                    </Text>
+                    <ExternalLink size={12} color="#ffffff" />
+                  </Pressable>
+                ) : null}
 
                 <View style={styles.repActionRow}>
                   <Pressable
@@ -1062,6 +1134,16 @@ const styles = StyleSheet.create({
   },
   singleSetupLabel: { fontSize: 9.5, fontWeight: '800', letterSpacing: 0.4 },
   singleSetupVal: { fontSize: 12.5, fontWeight: '700', lineHeight: 18 },
+  videoLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 36,
+    borderRadius: 11,
+    paddingHorizontal: 10,
+  },
+  videoLinkText: { fontSize: 11.5, fontWeight: '800', color: '#ffffff' },
   repActionRow: { flexDirection: 'row', gap: 8 },
   repAddBtn: {
     flex: 1,
