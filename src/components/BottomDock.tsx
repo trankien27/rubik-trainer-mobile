@@ -1,9 +1,9 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { BookOpen, Calendar, Swords, Timer, Trophy } from 'lucide-react-native';
+import { BookOpen, Calendar, LayoutGrid, Swords, Timer, Trophy } from 'lucide-react-native';
 import { useTheme } from '../theme/ThemeContext';
 
-export type TabKey = 'timer' | 'daily' | 'solo' | 'handbook' | 'rank';
+export type TabKey = 'timer' | 'daily' | 'solo' | 'handbook' | 'rank' | 'more';
 
 interface BottomDockProps {
   activeTab: TabKey;
@@ -14,9 +14,10 @@ interface BottomDockProps {
 const TABS: Array<{ key: TabKey; label: string; Icon: typeof Timer }> = [
   { key: 'timer', label: 'Bấm giờ', Icon: Timer },
   { key: 'daily', label: 'Daily', Icon: Calendar },
-  { key: 'solo', label: 'Solo 1v1', Icon: Swords },
+  { key: 'solo', label: 'Solo', Icon: Swords },
   { key: 'handbook', label: 'CFOP', Icon: BookOpen },
-  { key: 'rank', label: 'Xếp hạng', Icon: Trophy },
+  { key: 'rank', label: 'BXH', Icon: Trophy },
+  { key: 'more', label: 'Khác', Icon: LayoutGrid },
 ];
 
 export function BottomDock({ activeTab, dailyIncomplete, onSelect }: BottomDockProps) {

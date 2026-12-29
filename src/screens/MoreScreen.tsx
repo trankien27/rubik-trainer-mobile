@@ -1,0 +1,336 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import {
+  ArrowLeft,
+  ChevronRight,
+  Cloud,
+  CloudOff,
+  Download,
+  Layers,
+  RefreshCw,
+  Settings,
+  Sparkles,
+} from 'lucide-react-native';
+import { CfopSplitPanel } from '../components/CfopSplitPanel';
+import { DailyOllPllPanel } from '../components/DailyOllPllPanel';
+import type { CfopCategoryKey } from '../data/cfopHandbook';
+import { getCurrentAppVersion } from '../lib/appUpdater';
+import { ALL_OLL_CASES, ALL_PLL_CASES } from '../lib/dailyOllPll';
+import { getVietnamDateKey } from '../lib/offlineSync';
+import { useTheme } from '../theme/ThemeContext';
+import type { UserDto } from '../types/api';
+
+type ToolView = 'menu' | 'daily_oll_pll' | 'cfop_splits';
+
+interface MoreScreenProps {
+  user: UserDto | null;
+  isOnline: boolean;
+  pendingSyncCount: number;
+  isSyncing: boolean;
+  inspectionEnabled: boolean;
+  hapticEnabled: boolean;
+  hideHudRunning: boolean;
+  learnedIds: Set<string>;
+  onToggleLearned: (caseId: string, category: CfopCategoryKey) => void;
+  onSyncNow: () => Promise<void>;
+  onCheckUpdate: () => Promise<void>;
+  onOpenSettings: () => void;
+}
+
+export function MoreScreen({
+  user,
+  isOnline,
+  pendingSyncCount,
+  isSyncing,
+  inspectionEnabled,
+  hapticEnabled,
+  hideHudRunning,
+  learnedIds,
+  onToggleLearned,
+  onSyncNow,
+  onCheckUpdate,
+  onOpenSettings,
+}: MoreScreenProps) {
+  const t = useTheme();
+  const [tool, setTool] = useState<ToolView>('menu');
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+
+  const todayKey = getVietnamDateKey();
+
+  const unlearnedOll = useMemo(
+    () => ALL_OLL_CASES.filter((c) => !learnedIds.has(c.item.id)).length,
+    [learnedIds]
+  );
+  const unlearnedPll = useMemo(
+    () => ALL_PLL_CASES.filter((c) => !learnedIds.has(c.item.id)).length,
+    [learnedIds]
+  );
+
+  const handleManualUpdate = async () => {
+    setCheckingUpdate(true);
+    try {
+      await onCheckUpdate();
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  if (tool === 'daily_oll_pll') {
+    return (
+      <View style={styles.root}>
+        <View style={styles.subHeader}>
+          <Pressable
+            style={[styles.backBtn, { backgroundColor: t.surface, borderColor: t.border }]}
+            onPress={() => setTool('menu')}
+          >
+            <ArrowLeft size={15} color={t.ink} />
+            <Text style={[styles.backText, { color: t.ink }]}>Khác</Text>
+          </Pressable>
+          <Text style={[styles.subTitle, { color: t.ink }]}>OLL + PLL Daily</Text>
+          <View style={{ width: 64 }} />
+        </View>
+        <DailyOllPllPanel
+          todayKey={todayKey}
+          hapticEnabled={hapticEnabled}
+          learnedIds={learnedIds}
+          onToggleLearned={onToggleLearned}
+        />
+      </View>
+    );
+  }
+
+  if (tool === 'cfop_splits') {
+    return (
+      <View style={styles.root}>
+        <View style={styles.subHeader}>
+          <Pressable
+            style={[styles.backBtn, { backgroundColor: t.surface, borderColor: t.border }]}
+            onPress={() => setTool('menu')}
+          >
+            <ArrowLeft size={15} color={t.ink} />
+            <Text style={[styles.backText, { color: t.ink }]}>Khác</Text>
+          </Pressable>
+          <Text style={[styles.subTitle, { color: t.ink }]}>Đo 4 pha CFOP</Text>
+          <View style={{ width: 64 }} />
+        </View>
+        <CfopSplitPanel
+          inspectionEnabled={inspectionEnabled}
+          hapticEnabled={hapticEnabled}
+          hideHudRunning={hideHudRunning}
+        />
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.root}>
+      <View style={styles.topBar}>
+        <Text style={[styles.title, { color: t.ink }]}>Tính năng phụ trợ</Text>
+        <Pressable
+          style={[styles.settingsBtn, { backgroundColor: t.surface, borderColor: t.border }]}
+          onPress={onOpenSettings}
+        >
+          <Settings size={15} color={t.ink} />
+          <Text style={[styles.settingsBtnText, { color: t.ink }]}>Cài đặt</Text>
+        </Pressable>
+      </View>
+
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        {/* Training Tools Section */}
+        <Text style={[styles.sectionKicker, { color: t.muted }]}>LUYỆN TẬP BỔ TRỢ</Text>
+
+        <Pressable
+          style={[styles.featureCard, { backgroundColor: t.surface, borderColor: t.border }]}
+          onPress={() => setTool('daily_oll_pll')}
+        >
+          <View style={[styles.featureIcon, { backgroundColor: t.orangeSoft, borderColor: t.orangeBorder }]}>
+            <Sparkles size={20} color={t.orange} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <View style={styles.featureTitleRow}>
+              <Text style={[styles.featureTitle, { color: t.ink }]}>OLL + PLL Daily</Text>
+              <View style={[styles.newBadge, { backgroundColor: t.blueSoft }]}>
+                <Text style={[styles.newBadgeText, { color: t.blue }]}>Hàng ngày</Text>
+              </View>
+            </View>
+            <Text style={[styles.featureSub, { color: t.muted }]}>
+              {unlearnedOll === 0 && unlearnedPll === 0
+                ? 'Đã thuộc hết 57 OLL & 21 PLL · Chế độ random kiểm tra'
+                : `1 cặp chưa thuộc mỗi ngày · Còn ${unlearnedOll} OLL, ${unlearnedPll} PLL`}
+            </Text>
+          </View>
+          <ChevronRight size={18} color={t.muted} />
+        </Pressable>
+
+        <Pressable
+          style={[styles.featureCard, { backgroundColor: t.surface, borderColor: t.border }]}
+          onPress={() => setTool('cfop_splits')}
+        >
+          <View style={[styles.featureIcon, { backgroundColor: t.blueSoft, borderColor: t.border }]}>
+            <Layers size={20} color={t.blue} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.featureTitle, { color: t.ink }]}>Đo 4 pha CFOP</Text>
+            <Text style={[styles.featureSub, { color: t.muted }]}>
+              Phân tích thời gian từng pha Cross · F2L · OLL · PLL
+            </Text>
+          </View>
+          <ChevronRight size={18} color={t.muted} />
+        </Pressable>
+
+        {/* System & Utility Section */}
+        <Text style={[styles.sectionKicker, { color: t.muted, marginTop: 6 }]}>HỆ THỐNG &amp; ĐỒNG BỘ</Text>
+
+        <View style={[styles.utilCard, { backgroundColor: t.surface, borderColor: t.border }]}>
+          <View style={styles.utilRow}>
+            <View style={styles.utilLeft}>
+              {isOnline ? <Cloud size={18} color={t.green} /> : <CloudOff size={18} color={t.orange} />}
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.utilTitle, { color: t.ink }]}>
+                  {isOnline ? 'Trực tuyến' : 'Ngoại tuyến'}
+                  {user ? ` · ${user.displayName}` : ' · Khách'}
+                </Text>
+                <Text style={[styles.utilSub, { color: t.muted }]}>
+                  {pendingSyncCount > 0
+                    ? `Còn ${pendingSyncCount} mục chờ đồng bộ`
+                    : 'Dữ liệu lượt giải & CFOP đã đồng bộ'}
+                </Text>
+              </View>
+            </View>
+            <Pressable
+              style={[styles.actionPill, { backgroundColor: t.blueSoft }]}
+              onPress={() => void onSyncNow()}
+              disabled={isSyncing}
+            >
+              {isSyncing ? (
+                <ActivityIndicator size="small" color={t.blue} />
+              ) : (
+                <>
+                  <RefreshCw size={13} color={t.blue} />
+                  <Text style={[styles.actionPillText, { color: t.blue }]}>Đồng bộ</Text>
+                </>
+              )}
+            </Pressable>
+          </View>
+
+          <View style={[styles.divider, { backgroundColor: t.border }]} />
+
+          <View style={styles.utilRow}>
+            <View style={styles.utilLeft}>
+              <Download size={18} color={t.blue} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.utilTitle, { color: t.ink }]}>Cập nhật ứng dụng</Text>
+                <Text style={[styles.utilSub, { fontFamily: t.mono, color: t.muted }]}>
+                  Phiên bản v{getCurrentAppVersion()}
+                </Text>
+              </View>
+            </View>
+            <Pressable
+              style={[styles.actionPill, { backgroundColor: t.blueSoft }]}
+              onPress={handleManualUpdate}
+              disabled={checkingUpdate}
+            >
+              {checkingUpdate ? (
+                <ActivityIndicator size="small" color={t.blue} />
+              ) : (
+                <Text style={[styles.actionPillText, { color: t.blue }]}>Kiểm tra</Text>
+              )}
+            </Pressable>
+          </View>
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingTop: 6,
+    paddingBottom: 10,
+  },
+  title: { fontSize: 18, fontWeight: '900' },
+  settingsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    minHeight: 34,
+  },
+  settingsBtnText: { fontSize: 12, fontWeight: '700' },
+  subHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingTop: 6,
+    paddingBottom: 8,
+  },
+  backBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    minHeight: 34,
+  },
+  backText: { fontSize: 12, fontWeight: '700' },
+  subTitle: { fontSize: 15, fontWeight: '900' },
+  content: { paddingHorizontal: 14, paddingBottom: 24, gap: 10 },
+  sectionKicker: { fontSize: 10.5, fontWeight: '800', letterSpacing: 0.6, marginLeft: 2 },
+  featureCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderWidth: 1,
+    borderRadius: 18,
+    padding: 14,
+  },
+  featureIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  featureTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  featureTitle: { fontSize: 14.5, fontWeight: '800' },
+  newBadge: { borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2 },
+  newBadgeText: { fontSize: 10, fontWeight: '800' },
+  featureSub: { fontSize: 12, marginTop: 3, lineHeight: 17 },
+  utilCard: { borderWidth: 1, borderRadius: 18, padding: 14, gap: 12 },
+  utilRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  utilLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
+  utilTitle: { fontSize: 13, fontWeight: '800' },
+  utilSub: { fontSize: 11.5, marginTop: 2 },
+  divider: { height: 1, width: '100%' },
+  actionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    minHeight: 34,
+  },
+  actionPillText: { fontSize: 12, fontWeight: '800' },
+});

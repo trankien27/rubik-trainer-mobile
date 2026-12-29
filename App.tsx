@@ -31,6 +31,7 @@ import {
 import { DailyScreen } from './src/screens/DailyScreen';
 import { HandbookScreen } from './src/screens/HandbookScreen';
 import { LeaderboardScreen } from './src/screens/LeaderboardScreen';
+import { MoreScreen } from './src/screens/MoreScreen';
 import { ProfileSettingsScreen } from './src/screens/ProfileSettingsScreen';
 import { SoloScreen } from './src/screens/SoloScreen';
 import { TimerScreen } from './src/screens/TimerScreen';
@@ -734,8 +735,23 @@ function AppShell() {
               learnedIds={learnedIds}
               onToggleLearned={handleToggleLearned}
             />
-          ) : (
+          ) : activeTab === 'rank' ? (
             <LeaderboardScreen currentUserId={user?.id ?? null} />
+          ) : (
+            <MoreScreen
+              user={user}
+              isOnline={isOnline}
+              pendingSyncCount={pendingSyncCount}
+              isSyncing={isSyncing}
+              inspectionEnabled={inspectionEnabled}
+              hapticEnabled={hapticEnabled}
+              hideHudRunning={hideHudRunning}
+              learnedIds={learnedIds}
+              onToggleLearned={handleToggleLearned}
+              onSyncNow={() => triggerSync(true)}
+              onCheckUpdate={() => runUpdateCheck(true)}
+              onOpenSettings={() => setShowProfile(true)}
+            />
           )}
         </View>
 
