@@ -359,7 +359,8 @@ export function HandbookScreen({
                       >
                         <PlayCircle size={16} color="#ffffff" />
                         <Text style={styles.modalActionText}>
-                          Video Fingertrick ({selectedRef.video.channel} · {formatTimestamp(selectedRef.video.startSec)})
+                          Video Fingertrick ({selectedRef.video.channel}
+                          {selectedRef.video.startSec > 0 ? ` · ${formatTimestamp(selectedRef.video.startSec)}` : ' · Clip riêng'})
                         </Text>
                         <ExternalLink size={13} color="#ffffff" />
                       </Pressable>

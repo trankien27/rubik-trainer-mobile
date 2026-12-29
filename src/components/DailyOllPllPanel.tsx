@@ -579,7 +579,8 @@ export function DailyOllPllPanel({
                   >
                     <PlayCircle size={15} color="#ffffff" />
                     <Text style={styles.videoLinkText}>
-                      Xem Video Fingertrick ({ollRef.video.channel} · {formatTimestamp(ollRef.video.startSec)})
+                      Xem Video Fingertrick ({ollRef.video.channel}
+                      {ollRef.video.startSec > 0 ? ` · ${formatTimestamp(ollRef.video.startSec)}` : ' · Clip riêng'})
                     </Text>
                     <ExternalLink size={12} color="#ffffff" />
                   </Pressable>
@@ -687,7 +688,8 @@ export function DailyOllPllPanel({
                   >
                     <PlayCircle size={15} color="#ffffff" />
                     <Text style={styles.videoLinkText}>
-                      Xem Video Fingertrick ({pllRef.video.channel} · {formatTimestamp(pllRef.video.startSec)})
+                      Xem Video Fingertrick ({pllRef.video.channel}
+                      {pllRef.video.startSec > 0 ? ` · ${formatTimestamp(pllRef.video.startSec)}` : ' · Clip riêng'})
                     </Text>
                     <ExternalLink size={12} color="#ffffff" />
                   </Pressable>
