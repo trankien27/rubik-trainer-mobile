@@ -14,7 +14,9 @@ import {
   checkForGitHubUpdate,
   downloadUpdateInBackground,
   getCurrentAppVersion,
+  getValidPendingUpdate,
   installDownloadedUpdate,
+  isNewerVersion,
   type ReleaseInfo,
 } from './src/lib/appUpdater';
 import { generateScramble3x3 } from './src/lib/cubeEngine';
@@ -86,6 +88,8 @@ function AppShell() {
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [downloadedApkUri, setDownloadedApkUri] = useState<string | null>(null);
   const [showInstallPrompt, setShowInstallPrompt] = useState(false);
+  const isDownloadingUpdateRef = useRef(false);
+  const updateDismissedInSessionRef = useRef(false);
 
   const activeTheme = themeMode === 'dark' ? DARK_THEME : LIGHT_THEME;
 
@@ -112,9 +116,48 @@ function AppShell() {
   };
 
   const runUpdateCheck = useCallback(async (manual = false) => {
+    if (isDownloadingUpdateRef.current) return;
+
+    // Reconcile pending APK on disk first:
+    // - Auto-deletes APK if current app version is already >= downloaded version
+    // - Returns valid pending record if APK is downloaded and waiting to be installed
+    const pending = await getValidPendingUpdate();
+
+    if (!isOnlineRef.current) {
+      if (pending) {
+        setUpdateRelease(pending.release);
+        setDownloadedApkUri(pending.localUri);
+        setShowUpdatePrompt(false);
+        setShowInstallPrompt(true);
+      } else if (manual) {
+        Alert.alert('Đang ngoại tuyến', 'Cần kết nối mạng để kiểm tra bản cập nhật mới.');
+      }
+      return;
+    }
+
     const res = await checkForGitHubUpdate();
+
+    if (pending) {
+      // Only prompt to download again if GitHub has a version strictly newer than the downloaded APK
+      if (res.hasUpdate && res.release && isNewerVersion(res.release.version, pending.release.version)) {
+        setUpdateRelease(res.release);
+        setDownloadedApkUri(null);
+        setShowInstallPrompt(false);
+        setShowUpdatePrompt(true);
+        return;
+      }
+
+      setUpdateRelease(pending.release);
+      setDownloadedApkUri(pending.localUri);
+      setShowUpdatePrompt(false);
+      setShowInstallPrompt(true);
+      return;
+    }
+
     if (res.hasUpdate && res.release) {
       setUpdateRelease(res.release);
+      setDownloadedApkUri(null);
+      setShowInstallPrompt(false);
       setShowUpdatePrompt(true);
     } else if (manual) {
       Alert.alert('Đã là bản mới nhất', `Bạn đang dùng RubikTrainer v${res.currentVersion}.`);
@@ -130,6 +173,7 @@ function AppShell() {
       return;
     }
 
+    isDownloadingUpdateRef.current = true;
     setIsDownloadingUpdate(true);
     setDownloadProgress(0);
     try {
@@ -144,6 +188,7 @@ function AppShell() {
         'Không thể tải tệp cập nhật. Bạn có thể mở trang GitHub Releases để tải thủ công.'
       );
     } finally {
+      isDownloadingUpdateRef.current = false;
       setIsDownloadingUpdate(false);
     }
   }, [updateRelease]);
@@ -268,7 +313,9 @@ function AppShell() {
       setIsOnline(online);
       if (online && wasOffline) {
         void triggerSync(false);
-        void runUpdateCheck(false);
+        if (!updateDismissedInSessionRef.current) {
+          void runUpdateCheck(false);
+        }
       }
     });
 
@@ -377,7 +424,7 @@ function AppShell() {
         } catch {}
       }
 
-      if (alive && online) {
+      if (alive) {
         void runUpdateCheck(false);
       }
     })();
@@ -707,9 +754,15 @@ function AppShell() {
           isDownloading={isDownloadingUpdate}
           downloadProgress={downloadProgress}
           showInstallModal={showInstallPrompt}
-          onDismissPrompt={() => setShowUpdatePrompt(false)}
+          onDismissPrompt={() => {
+            updateDismissedInSessionRef.current = true;
+            setShowUpdatePrompt(false);
+          }}
           onConfirmDownload={handleConfirmDownload}
-          onDismissInstall={() => setShowInstallPrompt(false)}
+          onDismissInstall={() => {
+            updateDismissedInSessionRef.current = true;
+            setShowInstallPrompt(false);
+          }}
           onConfirmInstall={handleConfirmInstall}
         />
       </SafeAreaView>

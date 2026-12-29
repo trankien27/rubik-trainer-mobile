@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
@@ -5,6 +6,8 @@ import { Linking, Platform } from 'react-native';
 
 export const GITHUB_REPO = 'trankien27/rubik-trainer-mobile';
 const LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
+const PENDING_UPDATE_KEY = 'rt_mobile_pending_update';
+const UPDATES_DIR_NAME = 'updates';
 
 export interface ReleaseInfo {
   version: string;
@@ -13,6 +16,12 @@ export interface ReleaseInfo {
   htmlUrl: string;
   apkUrl: string | null;
   apkName: string | null;
+}
+
+export interface PendingUpdateRecord {
+  release: ReleaseInfo;
+  localUri: string;
+  downloadedAt: string;
 }
 
 export function getCurrentAppVersion(): string {
@@ -103,6 +112,101 @@ export async function checkForGitHubUpdate(): Promise<{
   }
 }
 
+export function getUpdatesDirectory(): string | null {
+  const baseDir = FileSystem.documentDirectory || FileSystem.cacheDirectory;
+  if (!baseDir) return null;
+  return `${baseDir.endsWith('/') ? baseDir : `${baseDir}/`}${UPDATES_DIR_NAME}/`;
+}
+
+async function ensureUpdatesDirectory(): Promise<string | null> {
+  const dir = getUpdatesDirectory();
+  if (!dir) return null;
+  const info = await FileSystem.getInfoAsync(dir);
+  if (!info.exists) {
+    await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+  }
+  return dir;
+}
+
+export async function clearAllUpdateFiles(exceptUri?: string): Promise<void> {
+  const dir = getUpdatesDirectory();
+  if (!dir) return;
+  try {
+    const info = await FileSystem.getInfoAsync(dir);
+    if (!info.exists) return;
+    const entries = await FileSystem.readDirectoryAsync(dir);
+    await Promise.all(
+      entries.map(async (name) => {
+        const fullUri = `${dir}${name}`;
+        if (exceptUri && fullUri === exceptUri) return;
+        await FileSystem.deleteAsync(fullUri, { idempotent: true });
+      })
+    );
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+async function savePendingUpdate(record: PendingUpdateRecord): Promise<void> {
+  await AsyncStorage.setItem(PENDING_UPDATE_KEY, JSON.stringify(record));
+}
+
+export async function clearPendingUpdate(deleteFiles = true): Promise<void> {
+  await AsyncStorage.removeItem(PENDING_UPDATE_KEY).catch(() => {});
+  if (deleteFiles) {
+    await clearAllUpdateFiles();
+  }
+}
+
+export async function getValidPendingUpdate(): Promise<PendingUpdateRecord | null> {
+  const currentVersion = getCurrentAppVersion();
+  let raw: string | null = null;
+  try {
+    raw = await AsyncStorage.getItem(PENDING_UPDATE_KEY);
+  } catch {
+    return null;
+  }
+
+  if (!raw) {
+    await clearAllUpdateFiles();
+    return null;
+  }
+
+  let parsed: PendingUpdateRecord | null = null;
+  try {
+    parsed = JSON.parse(raw) as PendingUpdateRecord;
+  } catch {
+    await clearPendingUpdate(true);
+    return null;
+  }
+
+  if (!parsed?.release?.version || !parsed.localUri) {
+    await clearPendingUpdate(true);
+    return null;
+  }
+
+  // App is already on or above the downloaded version -> installation completed, auto-delete APK
+  if (!isNewerVersion(parsed.release.version, currentVersion)) {
+    await clearPendingUpdate(true);
+    return null;
+  }
+
+  try {
+    const info = await FileSystem.getInfoAsync(parsed.localUri);
+    if (!info.exists || info.isDirectory || (typeof info.size === 'number' && info.size <= 0)) {
+      await clearPendingUpdate(true);
+      return null;
+    }
+  } catch {
+    await clearPendingUpdate(true);
+    return null;
+  }
+
+  // Keep the valid pending APK and sweep any older/partial files
+  await clearAllUpdateFiles(parsed.localUri);
+  return parsed;
+}
+
 export async function downloadUpdateInBackground(
   release: ReleaseInfo,
   onProgress?: (percent: number) => void
@@ -111,18 +215,21 @@ export async function downloadUpdateInBackground(
     return null;
   }
 
-  const baseDir = FileSystem.cacheDirectory || FileSystem.documentDirectory;
-  if (!baseDir) return null;
+  const updatesDir = await ensureUpdatesDirectory();
+  if (!updatesDir) return null;
 
   const safeName = (release.apkName || `rubik-trainer-v${release.version}.apk`).replace(
     /[^a-zA-Z0-9._-]/g,
     '_'
   );
-  const localUri = `${baseDir}${safeName}`;
+  const finalUri = `${updatesDir}${safeName}`;
+  const tempUri = `${finalUri}.part`;
+
+  await FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => {});
 
   const downloadResumable = FileSystem.createDownloadResumable(
     release.apkUrl,
-    localUri,
+    tempUri,
     {},
     (progress) => {
       if (progress.totalBytesExpectedToWrite > 0 && onProgress) {
@@ -135,8 +242,28 @@ export async function downloadUpdateInBackground(
     }
   );
 
-  const result = await downloadResumable.downloadAsync();
-  return result?.uri ?? null;
+  try {
+    const result = await downloadResumable.downloadAsync();
+    if (!result?.uri || (typeof result.status === 'number' && result.status >= 400)) {
+      await FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => {});
+      throw new Error(`Download failed with status ${result?.status ?? 'unknown'}`);
+    }
+
+    await FileSystem.deleteAsync(finalUri, { idempotent: true }).catch(() => {});
+    await FileSystem.moveAsync({ from: result.uri, to: finalUri });
+    await clearAllUpdateFiles(finalUri);
+
+    await savePendingUpdate({
+      release,
+      localUri: finalUri,
+      downloadedAt: new Date().toISOString(),
+    });
+
+    return finalUri;
+  } catch (err) {
+    await FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => {});
+    throw err;
+  }
 }
 
 export async function installDownloadedUpdate(
