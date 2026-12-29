@@ -14,23 +14,27 @@ import {
   CloudOff,
   Download,
   Layers,
+  ListOrdered,
   RefreshCw,
   Settings,
   Sparkles,
 } from 'lucide-react-native';
 import { CfopSplitPanel } from '../components/CfopSplitPanel';
 import { DailyOllPllPanel } from '../components/DailyOllPllPanel';
+import { SolvesManagerPanel } from '../components/SolvesManagerPanel';
 import type { CfopCategoryKey } from '../data/cfopHandbook';
 import { getCurrentAppVersion } from '../lib/appUpdater';
 import { ALL_OLL_CASES, ALL_PLL_CASES } from '../lib/dailyOllPll';
 import { getVietnamDateKey } from '../lib/offlineSync';
 import { useTheme } from '../theme/ThemeContext';
-import type { UserDto } from '../types/api';
+import type { SessionDto, SolveDto, SolvePenalty, UserDto } from '../types/api';
 
-type ToolView = 'menu' | 'daily_oll_pll' | 'cfop_splits';
+type ToolView = 'menu' | 'daily_oll_pll' | 'solves_manager' | 'cfop_splits';
 
 interface MoreScreenProps {
   user: UserDto | null;
+  sessions: SessionDto[];
+  solves: SolveDto[];
   isOnline: boolean;
   pendingSyncCount: number;
   isSyncing: boolean;
@@ -39,6 +43,9 @@ interface MoreScreenProps {
   hideHudRunning: boolean;
   learnedIds: Set<string>;
   onToggleLearned: (caseId: string, category: CfopCategoryKey) => void;
+  onUpdateSolvePenalty: (solveId: string, penalty: SolvePenalty) => Promise<void>;
+  onDeleteSolve: (solveId: string) => Promise<void>;
+  onRefreshWorkspace: () => Promise<void>;
   onSyncNow: () => Promise<void>;
   onCheckUpdate: () => Promise<void>;
   onOpenSettings: () => void;
@@ -46,6 +53,8 @@ interface MoreScreenProps {
 
 export function MoreScreen({
   user,
+  sessions,
+  solves,
   isOnline,
   pendingSyncCount,
   isSyncing,
@@ -54,6 +63,9 @@ export function MoreScreen({
   hideHudRunning,
   learnedIds,
   onToggleLearned,
+  onUpdateSolvePenalty,
+  onDeleteSolve,
+  onRefreshWorkspace,
   onSyncNow,
   onCheckUpdate,
   onOpenSettings,
@@ -101,6 +113,33 @@ export function MoreScreen({
           hapticEnabled={hapticEnabled}
           learnedIds={learnedIds}
           onToggleLearned={onToggleLearned}
+        />
+      </View>
+    );
+  }
+
+  if (tool === 'solves_manager') {
+    return (
+      <View style={styles.root}>
+        <View style={styles.subHeader}>
+          <Pressable
+            style={[styles.backBtn, { backgroundColor: t.surface, borderColor: t.border }]}
+            onPress={() => setTool('menu')}
+          >
+            <ArrowLeft size={15} color={t.ink} />
+            <Text style={[styles.backText, { color: t.ink }]}>Khác</Text>
+          </Pressable>
+          <Text style={[styles.subTitle, { color: t.ink }]}>Quản lý lượt giải</Text>
+          <View style={{ width: 64 }} />
+        </View>
+        <SolvesManagerPanel
+          user={user}
+          isOnline={isOnline}
+          sessions={sessions}
+          localSolves={solves}
+          onMutateLocalPenalty={onUpdateSolvePenalty}
+          onDeleteLocalSolve={onDeleteSolve}
+          onRemoteMutated={onRefreshWorkspace}
         />
       </View>
     );
@@ -164,6 +203,22 @@ export function MoreScreen({
               {unlearnedOll === 0 && unlearnedPll === 0
                 ? 'Đã thuộc hết 57 OLL & 21 PLL · Chế độ random kiểm tra'
                 : `1 cặp chưa thuộc mỗi ngày · Còn ${unlearnedOll} OLL, ${unlearnedPll} PLL`}
+            </Text>
+          </View>
+          <ChevronRight size={18} color={t.muted} />
+        </Pressable>
+
+        <Pressable
+          style={[styles.featureCard, { backgroundColor: t.surface, borderColor: t.border }]}
+          onPress={() => setTool('solves_manager')}
+        >
+          <View style={[styles.featureIcon, { backgroundColor: t.greenSoft, borderColor: t.greenBorder }]}>
+            <ListOrdered size={20} color={t.green} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.featureTitle, { color: t.ink }]}>Quản lý lượt giải</Text>
+            <Text style={[styles.featureSub, { color: t.muted }]}>
+              Xem tất cả lượt giải, sắp xếp theo thời gian nhanh/chậm, lọc &amp; sửa penalty
             </Text>
           </View>
           <ChevronRight size={18} color={t.muted} />

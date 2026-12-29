@@ -495,6 +495,41 @@ function AppShell() {
     [scramble, session, solves, user]
   );
 
+  const handleUpdateSolvePenaltyById = useCallback(
+    async (solveId: string, penalty: SolvePenalty) => {
+      const target = solves.find((s) => s.id === solveId);
+      if (target) {
+        const updated = solves.map((s) => (s.id === solveId ? { ...s, penalty } : s));
+        const recomputed = recomputeSolves(updated);
+        setSolves(recomputed.solves);
+        setStats(recomputed.stats);
+        void offlineCache.setSolves(recomputed.solves);
+      }
+
+      if (user) {
+        if (isOnlineRef.current && !solveId.startsWith('local-')) {
+          try {
+            await api.updateSolve(solveId, { penalty });
+            if (session) {
+              const res = await api.getSessionSolves(session.id);
+              setSolves(res.solves);
+              setStats(res.stats);
+              void offlineCache.setSolves(res.solves);
+            }
+            return;
+          } catch {}
+        }
+        const count = await enqueueSyncOp({
+          type: 'update_solve',
+          solveId,
+          penalty,
+        });
+        setPendingSyncCount(count);
+      }
+    },
+    [session, solves, user]
+  );
+
   const handleUpdateLatestPenalty = useCallback(
     async (penalty: SolvePenalty) => {
       const latest = solves[0];
@@ -740,6 +775,8 @@ function AppShell() {
           ) : (
             <MoreScreen
               user={user}
+              sessions={sessions}
+              solves={solves}
               isOnline={isOnline}
               pendingSyncCount={pendingSyncCount}
               isSyncing={isSyncing}
@@ -748,6 +785,9 @@ function AppShell() {
               hideHudRunning={hideHudRunning}
               learnedIds={learnedIds}
               onToggleLearned={handleToggleLearned}
+              onUpdateSolvePenalty={handleUpdateSolvePenaltyById}
+              onDeleteSolve={handleDeleteSolve}
+              onRefreshWorkspace={loadUserWorkspace}
               onSyncNow={() => triggerSync(true)}
               onCheckUpdate={() => runUpdateCheck(true)}
               onOpenSettings={() => setShowProfile(true)}
