@@ -221,7 +221,7 @@ export function MoreScreen({
               </View>
             </View>
             <Text style={[styles.featureSub, { color: t.muted }]}>
-              41 F2L · 57 OLL · 21 PLL · 42 ZBLL tinh chọn (7 tập OCLL) kèm bấm giờ luyện từng thế
+              41 F2L · 57 OLL · 21 PLL · 472 ZBLL đầy đủ (7 tập OCLL) kèm bấm giờ luyện từng thế
             </Text>
           </View>
           <ChevronRight size={18} color={t.muted} />

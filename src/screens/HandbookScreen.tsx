@@ -193,7 +193,7 @@ export function HandbookScreen({
               { key: 'pll', label: 'PLL (21)' },
               { key: 'oll', label: 'OLL (57)' },
               { key: 'f2l', label: 'F2L (41)' },
-              { key: 'zbll', label: 'ZBLL (42)' },
+              { key: 'zbll', label: 'ZBLL (472)' },
             ] as Array<{ key: CfopCategoryKey; label: string }>
           ).map((tab) => (
             <Pressable
