@@ -4,12 +4,17 @@ import type {
   AuthResponse,
   DailyChallengeStateDto,
   DailySolveItemDto,
+  FriendsOverviewDto,
   GlobalLeaderboardEntryDto,
+  LlComboSolveDto,
+  LlComboStateResponse,
+  PlayerAnalyticsResponse,
   SessionDto,
   SessionSolvesResponse,
   SolveDto,
   SolvePenalty,
   UserDto,
+  UserSearchItemDto,
 } from '../types/api';
 
 const TOKEN_KEY = 'rt_mobile_token';
@@ -222,11 +227,11 @@ export const api = {
       `/api/leaderboard/global?metric=${metric}&eventType=${eventType}`
     ),
 
-  // CFOP Alg Practice
+  // CFOP & ZBLL Alg Practice
   getAlgPracticeState: () => request<AlgPracticeStateResponse>('/api/alg-practice/state'),
   createAlgPracticeSolve: (body: {
     caseId: string;
-    category: 'f2l' | 'oll' | 'pll';
+    category: 'f2l' | 'oll' | 'pll' | 'zbll';
     rawMs: number;
     penalty: SolvePenalty;
   }) =>
@@ -234,9 +239,63 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  setAlgLearned: (caseId: string, body: { category: 'f2l' | 'oll' | 'pll'; learned: boolean }) =>
+  setAlgLearned: (
+    caseId: string,
+    body: { category: 'f2l' | 'oll' | 'pll' | 'zbll'; learned: boolean }
+  ) =>
     request<void>(`/api/alg-practice/learned/${encodeURIComponent(caseId)}`, {
       method: 'PUT',
       body: JSON.stringify(body),
+    }),
+
+  // LL Combo Trainer (OLL + PLL)
+  getLlComboState: () => request<LlComboStateResponse>('/api/ll-combos/state'),
+  createLlComboSolve: (body: {
+    ollCaseId: string;
+    pllCaseId: string;
+    setupScramble: string;
+    rawMs: number;
+    inspectionMs?: number | null;
+    penalty: SolvePenalty;
+  }) =>
+    request<LlComboSolveDto>('/api/ll-combos/solves', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateLlComboSolve: (id: string, body: { penalty: SolvePenalty }) =>
+    request<LlComboSolveDto>(`/api/ll-combos/solves/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  deleteLlComboSolve: (id: string) =>
+    request<void>(`/api/ll-combos/solves/${id}`, { method: 'DELETE' }),
+
+  // Player Analytics
+  getPlayerAnalytics: (eventType = '333', range = '30d', sessionId?: string | null) => {
+    const qs = new URLSearchParams({ eventType, range });
+    if (sessionId) qs.set('sessionId', sessionId);
+    return request<PlayerAnalyticsResponse>(`/api/analytics/me?${qs.toString()}`);
+  },
+
+  // Friends & Online Invites
+  getFriends: () => request<FriendsOverviewDto>('/api/friends'),
+  searchUsers: (q: string) =>
+    request<UserSearchItemDto[]>(`/api/friends/search?q=${encodeURIComponent(q.trim())}`),
+  sendFriendRequest: (body: { targetUserId?: string; username?: string }) =>
+    request<{ status: string; message: string }>('/api/friends/request', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  acceptFriendRequest: (friendshipId: string) =>
+    request<{ status: string }>(`/api/friends/requests/${friendshipId}/accept`, {
+      method: 'POST',
+    }),
+  declineFriendRequest: (friendshipId: string) =>
+    request<void>(`/api/friends/requests/${friendshipId}/decline`, {
+      method: 'POST',
+    }),
+  removeFriend: (friendUserId: string) =>
+    request<void>(`/api/friends/${friendUserId}`, {
+      method: 'DELETE',
     }),
 };

@@ -8,28 +8,44 @@ import {
   View,
 } from 'react-native';
 import {
+  Activity,
   ArrowLeft,
+  BookOpen,
   ChevronRight,
   Cloud,
   CloudOff,
   Download,
+  Flame,
+  FlaskConical,
   Layers,
   ListOrdered,
   RefreshCw,
   Settings,
   Sparkles,
 } from 'lucide-react-native';
+import { CfopLabPanel } from '../components/CfopLabPanel';
 import { CfopSplitPanel } from '../components/CfopSplitPanel';
 import { DailyOllPllPanel } from '../components/DailyOllPllPanel';
+import { LlComboPanel } from '../components/LlComboPanel';
+import { PlayerAnalyticsPanel } from '../components/PlayerAnalyticsPanel';
 import { SolvesManagerPanel } from '../components/SolvesManagerPanel';
 import type { CfopCategoryKey } from '../data/cfopHandbook';
 import { getCurrentAppVersion } from '../lib/appUpdater';
 import { ALL_OLL_CASES, ALL_PLL_CASES } from '../lib/dailyOllPll';
 import { getVietnamDateKey } from '../lib/offlineSync';
+import { HandbookScreen } from './HandbookScreen';
 import { useTheme } from '../theme/ThemeContext';
 import type { SessionDto, SolveDto, SolvePenalty, UserDto } from '../types/api';
 
-type ToolView = 'menu' | 'daily_oll_pll' | 'solves_manager' | 'cfop_splits';
+type ToolView =
+  | 'menu'
+  | 'handbook'
+  | 'daily_oll_pll'
+  | 'll_combo'
+  | 'cfop_splits'
+  | 'cfop_lab'
+  | 'solves_manager'
+  | 'analytics';
 
 interface MoreScreenProps {
   user: UserDto | null;
@@ -50,6 +66,16 @@ interface MoreScreenProps {
   onCheckUpdate: () => Promise<void>;
   onOpenSettings: () => void;
 }
+
+const TOOL_TITLES: Record<Exclude<ToolView, 'menu'>, string> = {
+  handbook: 'Cẩm nang CFOP & ZBLL',
+  daily_oll_pll: 'OLL + PLL Daily',
+  ll_combo: 'Combo OLL + PLL',
+  cfop_splits: 'Đo 4 pha CFOP',
+  cfop_lab: 'CFOP Lab',
+  solves_manager: 'Quản lý lượt giải',
+  analytics: 'Phân tích người chơi',
+};
 
 export function MoreScreen({
   user,
@@ -94,7 +120,7 @@ export function MoreScreen({
     }
   };
 
-  if (tool === 'daily_oll_pll') {
+  if (tool !== 'menu') {
     return (
       <View style={styles.root}>
         <View style={styles.subHeader}>
@@ -103,67 +129,62 @@ export function MoreScreen({
             onPress={() => setTool('menu')}
           >
             <ArrowLeft size={15} color={t.ink} />
-            <Text style={[styles.backText, { color: t.ink }]}>Khác</Text>
+            <Text style={[styles.backText, { color: t.ink }]}>Luyện tập</Text>
           </Pressable>
-          <Text style={[styles.subTitle, { color: t.ink }]}>OLL + PLL Daily</Text>
-          <View style={{ width: 64 }} />
+          <Text style={[styles.subTitle, { color: t.ink }]} numberOfLines={1}>
+            {TOOL_TITLES[tool]}
+          </Text>
+          <View style={{ width: 72 }} />
         </View>
-        <DailyOllPllPanel
-          todayKey={todayKey}
-          hapticEnabled={hapticEnabled}
-          learnedIds={learnedIds}
-          onToggleLearned={onToggleLearned}
-        />
-      </View>
-    );
-  }
 
-  if (tool === 'solves_manager') {
-    return (
-      <View style={styles.root}>
-        <View style={styles.subHeader}>
-          <Pressable
-            style={[styles.backBtn, { backgroundColor: t.surface, borderColor: t.border }]}
-            onPress={() => setTool('menu')}
-          >
-            <ArrowLeft size={15} color={t.ink} />
-            <Text style={[styles.backText, { color: t.ink }]}>Khác</Text>
-          </Pressable>
-          <Text style={[styles.subTitle, { color: t.ink }]}>Quản lý lượt giải</Text>
-          <View style={{ width: 64 }} />
-        </View>
-        <SolvesManagerPanel
-          user={user}
-          isOnline={isOnline}
-          sessions={sessions}
-          localSolves={solves}
-          onMutateLocalPenalty={onUpdateSolvePenalty}
-          onDeleteLocalSolve={onDeleteSolve}
-          onRemoteMutated={onRefreshWorkspace}
-        />
-      </View>
-    );
-  }
-
-  if (tool === 'cfop_splits') {
-    return (
-      <View style={styles.root}>
-        <View style={styles.subHeader}>
-          <Pressable
-            style={[styles.backBtn, { backgroundColor: t.surface, borderColor: t.border }]}
-            onPress={() => setTool('menu')}
-          >
-            <ArrowLeft size={15} color={t.ink} />
-            <Text style={[styles.backText, { color: t.ink }]}>Khác</Text>
-          </Pressable>
-          <Text style={[styles.subTitle, { color: t.ink }]}>Đo 4 pha CFOP</Text>
-          <View style={{ width: 64 }} />
-        </View>
-        <CfopSplitPanel
-          inspectionEnabled={inspectionEnabled}
-          hapticEnabled={hapticEnabled}
-          hideHudRunning={hideHudRunning}
-        />
+        {tool === 'handbook' ? (
+          <HandbookScreen
+            isLoggedIn={Boolean(user)}
+            inspectionEnabled={inspectionEnabled}
+            hapticEnabled={hapticEnabled}
+            hideHudRunning={hideHudRunning}
+            learnedIds={learnedIds}
+            onToggleLearned={onToggleLearned}
+          />
+        ) : tool === 'daily_oll_pll' ? (
+          <DailyOllPllPanel
+            todayKey={todayKey}
+            hapticEnabled={hapticEnabled}
+            learnedIds={learnedIds}
+            onToggleLearned={onToggleLearned}
+          />
+        ) : tool === 'll_combo' ? (
+          <LlComboPanel
+            isLoggedIn={Boolean(user)}
+            isOnline={isOnline}
+            hapticEnabled={hapticEnabled}
+            learnedIds={learnedIds}
+          />
+        ) : tool === 'cfop_splits' ? (
+          <CfopSplitPanel
+            inspectionEnabled={inspectionEnabled}
+            hapticEnabled={hapticEnabled}
+            hideHudRunning={hideHudRunning}
+          />
+        ) : tool === 'cfop_lab' ? (
+          <CfopLabPanel hapticEnabled={hapticEnabled} />
+        ) : tool === 'solves_manager' ? (
+          <SolvesManagerPanel
+            user={user}
+            isOnline={isOnline}
+            sessions={sessions}
+            localSolves={solves}
+            onMutateLocalPenalty={onUpdateSolvePenalty}
+            onDeleteLocalSolve={onDeleteSolve}
+            onRemoteMutated={onRefreshWorkspace}
+          />
+        ) : (
+          <PlayerAnalyticsPanel
+            isLoggedIn={Boolean(user)}
+            isOnline={isOnline}
+            onOpenLogin={onOpenSettings}
+          />
+        )}
       </View>
     );
   }
@@ -171,7 +192,7 @@ export function MoreScreen({
   return (
     <View style={styles.root}>
       <View style={styles.topBar}>
-        <Text style={[styles.title, { color: t.ink }]}>Tính năng phụ trợ</Text>
+        <Text style={[styles.title, { color: t.ink }]}>Trung tâm Luyện tập</Text>
         <Pressable
           style={[styles.settingsBtn, { backgroundColor: t.surface, borderColor: t.border }]}
           onPress={onOpenSettings}
@@ -182,8 +203,29 @@ export function MoreScreen({
       </View>
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {/* Training Tools Section */}
-        <Text style={[styles.sectionKicker, { color: t.muted }]}>LUYỆN TẬP BỔ TRỢ</Text>
+        {/* Công thức & Luyện thế */}
+        <Text style={[styles.sectionKicker, { color: t.muted }]}>CÔNG THỨC &amp; LUYỆN THẾ</Text>
+
+        <Pressable
+          style={[styles.featureCard, { backgroundColor: t.surface, borderColor: t.border }]}
+          onPress={() => setTool('handbook')}
+        >
+          <View style={[styles.featureIcon, { backgroundColor: t.blueSoft, borderColor: t.border }]}>
+            <BookOpen size={20} color={t.blue} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <View style={styles.featureTitleRow}>
+              <Text style={[styles.featureTitle, { color: t.ink }]}>Cẩm nang CFOP &amp; ZBLL</Text>
+              <View style={[styles.newBadge, { backgroundColor: t.orangeSoft }]}>
+                <Text style={[styles.newBadgeText, { color: t.orange }]}>+ZBLL</Text>
+              </View>
+            </View>
+            <Text style={[styles.featureSub, { color: t.muted }]}>
+              41 F2L · 57 OLL · 21 PLL · 42 ZBLL tinh chọn (7 tập OCLL) kèm bấm giờ luyện từng thế
+            </Text>
+          </View>
+          <ChevronRight size={18} color={t.muted} />
+        </Pressable>
 
         <Pressable
           style={[styles.featureCard, { backgroundColor: t.surface, borderColor: t.border }]}
@@ -210,15 +252,15 @@ export function MoreScreen({
 
         <Pressable
           style={[styles.featureCard, { backgroundColor: t.surface, borderColor: t.border }]}
-          onPress={() => setTool('solves_manager')}
+          onPress={() => setTool('ll_combo')}
         >
-          <View style={[styles.featureIcon, { backgroundColor: t.greenSoft, borderColor: t.greenBorder }]}>
-            <ListOrdered size={20} color={t.green} />
+          <View style={[styles.featureIcon, { backgroundColor: t.redSoft, borderColor: t.border }]}>
+            <Flame size={20} color={t.red} />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={[styles.featureTitle, { color: t.ink }]}>Quản lý lượt giải</Text>
+            <Text style={[styles.featureTitle, { color: t.ink }]}>Combo OLL + PLL</Text>
             <Text style={[styles.featureSub, { color: t.muted }]}>
-              Xem tất cả lượt giải, sắp xếp theo thời gian nhanh/chậm, lọc &amp; sửa penalty
+              Sinh setup nối 2 bước tầng cuối + AUF ngẫu nhiên, đồng bộ lịch sử với Web
             </Text>
           </View>
           <ChevronRight size={18} color={t.muted} />
@@ -240,6 +282,57 @@ export function MoreScreen({
           <ChevronRight size={18} color={t.muted} />
         </Pressable>
 
+        <Pressable
+          style={[styles.featureCard, { backgroundColor: t.surface, borderColor: t.border }]}
+          onPress={() => setTool('cfop_lab')}
+        >
+          <View style={[styles.featureIcon, { backgroundColor: t.greenSoft, borderColor: t.greenBorder }]}>
+            <FlaskConical size={20} color={t.green} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.featureTitle, { color: t.ink }]}>CFOP Lab</Text>
+            <Text style={[styles.featureSub, { color: t.muted }]}>
+              Luyện chuyên sâu Cross ≤8 bước, F2L Back-Slot, OLL, PLL và ZBLL Drill
+            </Text>
+          </View>
+          <ChevronRight size={18} color={t.muted} />
+        </Pressable>
+
+        {/* Dữ liệu & Phân tích */}
+        <Text style={[styles.sectionKicker, { color: t.muted, marginTop: 6 }]}>DỮ LIỆU &amp; PHÂN TÍCH</Text>
+
+        <Pressable
+          style={[styles.featureCard, { backgroundColor: t.surface, borderColor: t.border }]}
+          onPress={() => setTool('solves_manager')}
+        >
+          <View style={[styles.featureIcon, { backgroundColor: t.greenSoft, borderColor: t.greenBorder }]}>
+            <ListOrdered size={20} color={t.green} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.featureTitle, { color: t.ink }]}>Quản lý lượt giải</Text>
+            <Text style={[styles.featureSub, { color: t.muted }]}>
+              Xem tất cả lượt giải, sắp xếp nhanh/chậm, lọc &amp; sửa penalty
+            </Text>
+          </View>
+          <ChevronRight size={18} color={t.muted} />
+        </Pressable>
+
+        <Pressable
+          style={[styles.featureCard, { backgroundColor: t.surface, borderColor: t.border }]}
+          onPress={() => setTool('analytics')}
+        >
+          <View style={[styles.featureIcon, { backgroundColor: t.blueSoft, borderColor: t.border }]}>
+            <Activity size={20} color={t.blue} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.featureTitle, { color: t.ink }]}>Phân tích người chơi</Text>
+            <Text style={[styles.featureSub, { color: t.muted }]}>
+              KPI, nhận xét tự động, điểm yếu CFOP và thống kê đối đầu Solo 1v1
+            </Text>
+          </View>
+          <ChevronRight size={18} color={t.muted} />
+        </Pressable>
+
         {/* System & Utility Section */}
         <Text style={[styles.sectionKicker, { color: t.muted, marginTop: 6 }]}>HỆ THỐNG &amp; ĐỒNG BỘ</Text>
 
@@ -255,7 +348,7 @@ export function MoreScreen({
                 <Text style={[styles.utilSub, { color: t.muted }]}>
                   {pendingSyncCount > 0
                     ? `Còn ${pendingSyncCount} mục chờ đồng bộ`
-                    : 'Dữ liệu lượt giải & CFOP đã đồng bộ'}
+                    : 'Dữ liệu lượt giải, CFOP & ZBLL đã đồng bộ'}
                 </Text>
               </View>
             </View>
@@ -344,7 +437,7 @@ const styles = StyleSheet.create({
     minHeight: 34,
   },
   backText: { fontSize: 12, fontWeight: '700' },
-  subTitle: { fontSize: 15, fontWeight: '900' },
+  subTitle: { fontSize: 15, fontWeight: '900', flex: 1, textAlign: 'center', marginHorizontal: 8 },
   content: { paddingHorizontal: 14, paddingBottom: 24, gap: 10 },
   sectionKicker: { fontSize: 10.5, fontWeight: '800', letterSpacing: 0.6, marginLeft: 2 },
   featureCard: {

@@ -44,7 +44,7 @@ export type SyncOp =
   | {
       type: 'set_alg_learned';
       caseId: string;
-      category: 'f2l' | 'oll' | 'pll';
+      category: 'f2l' | 'oll' | 'pll' | 'zbll';
       learned: boolean;
     }
   | {

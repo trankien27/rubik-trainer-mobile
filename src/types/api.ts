@@ -98,6 +98,23 @@ export interface SoloRoundRecord {
   winnerId: string | null;
 }
 
+export interface SoloChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  content: string;
+  kind: 'text' | 'sticker' | 'system';
+  sentAtUtc: string;
+}
+
+export interface SoloRoomInvite {
+  roomCode: string;
+  format: 'FIRST_TO_5' | 'BO5' | 'AO5';
+  fromUserId: string;
+  fromDisplayName: string;
+  sentAtUtc: string;
+}
+
 export interface SoloRoomSnapshot {
   roomCode: string;
   format: 'FIRST_TO_5' | 'BO5' | 'AO5';
@@ -111,6 +128,45 @@ export interface SoloRoomSnapshot {
   p2Ao5Ms: number | null;
   rounds: SoloRoundRecord[];
   spectatorCount?: number;
+  matchNumber?: number;
+  rematchVotes?: string[];
+  leftUserIds?: string[];
+  chatMessages?: SoloChatMessage[];
+}
+
+export interface FriendItemDto {
+  userId: string;
+  username: string;
+  displayName: string;
+  isOnline: boolean;
+  inRoom: boolean;
+  soloWins: number;
+  soloLosses: number;
+  bestSingleMs: number | null;
+  since: string;
+}
+
+export interface FriendRequestItemDto {
+  friendshipId: string;
+  userId: string;
+  username: string;
+  displayName: string;
+  isOnline: boolean;
+  createdAt: string;
+}
+
+export interface FriendsOverviewDto {
+  friends: FriendItemDto[];
+  incomingRequests: FriendRequestItemDto[];
+  outgoingRequests: FriendRequestItemDto[];
+}
+
+export interface UserSearchItemDto {
+  userId: string;
+  username: string;
+  displayName: string;
+  isOnline: boolean;
+  relationStatus: 'NONE' | 'FRIEND' | 'PENDING_OUT' | 'PENDING_IN';
 }
 
 export interface DailySolveItemDto {
@@ -143,10 +199,121 @@ export interface AlgPracticeStateResponse {
   solves: Array<{
     id: string;
     caseId: string;
-    category: 'f2l' | 'oll' | 'pll';
+    category: 'f2l' | 'oll' | 'pll' | 'zbll';
     rawMs: number;
     penalty: SolvePenalty;
     effectiveMs: number | null;
     createdAt: string;
   }>;
+}
+
+export interface LlComboSolveDto {
+  id: string;
+  ollCaseId: string;
+  pllCaseId: string;
+  setupScramble: string;
+  rawMs: number;
+  inspectionMs?: number | null;
+  penalty: SolvePenalty;
+  effectiveMs: number | null;
+  createdAt: string;
+}
+
+export interface LlComboStateResponse {
+  solves: LlComboSolveDto[];
+}
+
+export interface AnalyticsInsightDto {
+  badge: string;
+  tone: 'info' | 'success' | 'warning' | 'danger';
+  text: string;
+  targetTab: string;
+}
+
+export interface AnalyticsKpiDto {
+  totalSolves: number;
+  validSolves: number;
+  bestSingleMs: number | null;
+  bestAo5Ms: number | null;
+  bestAo12Ms: number | null;
+  currentAo50Ms: number | null;
+  previousAo50Ms: number | null;
+  meanMs: number | null;
+  stdDevMs: number | null;
+  cvPct: number | null;
+  okCount: number;
+  plus2Count: number;
+  dnfCount: number;
+  currentStreakDays: number;
+  longestStreakDays: number;
+}
+
+export interface AnalyticsInspectionBucketDto {
+  label: string;
+  tone: string;
+  count: number;
+  pct: number;
+  avgSolveMs: number | null;
+}
+
+export interface AnalyticsAlgMasteryItemDto {
+  category: string;
+  label: string;
+  learnedCount: number;
+  totalCount: number;
+  slowCount: number;
+}
+
+export interface AnalyticsWeakCaseDto {
+  caseId: string;
+  category: string;
+  avgMs: number;
+  diffMs: number;
+  count: number;
+  penaltyRatePct: number;
+  daysSinceLastPractice: number | null;
+  tag: string;
+}
+
+export interface AnalyticsHeadToHeadDto {
+  opponentName: string;
+  matches: number;
+  wins: number;
+  losses: number;
+  winratePct: number;
+  myAvgMs: number | null;
+  opponentAvgMs: number | null;
+}
+
+export interface PlayerAnalyticsResponse {
+  eventType: string;
+  range: string;
+  sessionId: string | null;
+  kpi: AnalyticsKpiDto;
+  insights: AnalyticsInsightDto[];
+  inspection: {
+    sampleCount: number;
+    avgInspectionMs: number | null;
+    buckets: AnalyticsInspectionBucketDto[];
+  };
+  cfop: {
+    mastery: AnalyticsAlgMasteryItemDto[];
+    llCombo: {
+      comboCount: number;
+      avgComboMs: number | null;
+      avgSeparateSumMs: number | null;
+      transitionOverheadMs: number | null;
+    };
+    weakCases: AnalyticsWeakCaseDto[];
+  };
+  battle: {
+    totalMatches: number;
+    wins: number;
+    losses: number;
+    winratePct: number;
+    practiceAvgMs: number | null;
+    battleAvgMs: number | null;
+    pressureDeltaMs: number | null;
+    headToHead: AnalyticsHeadToHeadDto[];
+  };
 }

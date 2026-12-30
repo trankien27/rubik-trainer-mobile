@@ -1,20 +1,65 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
 import { HubConnection, HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
-import { LogOut, RotateCw, Swords } from 'lucide-react-native';
+import {
+  Bell,
+  Check,
+  LogOut,
+  MessageCircle,
+  RotateCcw,
+  RotateCw,
+  Search,
+  Send,
+  Swords,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react-native';
 import { useMobileWcaTimer } from '../hooks/useMobileWcaTimer';
-import { API_BASE_URL, ensureFreshAccessToken } from '../lib/api';
+import { API_BASE_URL, api, ensureFreshAccessToken } from '../lib/api';
 import { formatMs, generateScramble3x3 } from '../lib/cubeEngine';
 import { useTheme } from '../theme/ThemeContext';
-import type { SoloRoomSnapshot } from '../types/api';
+import type {
+  FriendItemDto,
+  FriendsOverviewDto,
+  SoloChatMessage,
+  SoloRoomInvite,
+  SoloRoomSnapshot,
+  UserSearchItemDto,
+} from '../types/api';
+
+const STICKER_PACK = [
+  '🔥 Gắt quá!',
+  '👏 GG WP!',
+  '😱 Sub-10!',
+  '💀 DNF rồi!',
+  '⚡ Siêu tốc!',
+  '😂 Hú hồn!',
+  '🧊 Cháy tay!',
+  '🤝 Đấu lại!',
+  '🏆 Quá đỉnh!',
+  '😎 Ez game!',
+  '🤯 Scramble ảo!',
+  '💪 Cố lên!',
+] as const;
+
+const EMOJI_ROW = ['😀', '😂', '😎', '🤯', '😱', '💀', '🔥', '⚡', '🏆', '👏', '🤝', '💪'] as const;
+
+const EMPTY_FRIENDS: FriendsOverviewDto = {
+  friends: [],
+  incomingRequests: [],
+  outgoingRequests: [],
+};
 
 interface SoloScreenProps {
   currentUserId: string | null;
@@ -24,7 +69,7 @@ interface SoloScreenProps {
 
 export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloScreenProps) {
   const t = useTheme();
-  const [mode, setMode] = useState<'local' | 'online'>('local');
+  const [mode, setMode] = useState<'local' | 'online'>(() => (currentUserId ? 'online' : 'local'));
   const [scramble, setScramble] = useState(() => generateScramble3x3());
 
   // Local 1v1 state
@@ -35,10 +80,31 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
 
   // Online SignalR Solo 1v1 state
   const [roomInput, setRoomInput] = useState('');
-  const [format, setFormat] = useState<'BO5' | 'AO5'>('BO5');
+  const [format, setFormat] = useState<'FIRST_TO_5' | 'BO5' | 'AO5'>('BO5');
+  const [rematchFormat, setRematchFormat] = useState<'FIRST_TO_5' | 'BO5' | 'AO5'>('BO5');
   const [connecting, setConnecting] = useState(false);
+  const [connected, setConnected] = useState(false);
   const [room, setRoom] = useState<SoloRoomSnapshot | null>(null);
   const hubRef = useRef<HubConnection | null>(null);
+  const chatOpenRef = useRef(false);
+
+  // Chat & Sticker state
+  const [chatMessages, setChatMessages] = useState<SoloChatMessage[]>([]);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [unreadChat, setUnreadChat] = useState(0);
+  const [chatText, setChatText] = useState('');
+  const [showStickers, setShowStickers] = useState(false);
+  const [floatingReaction, setFloatingReaction] = useState<string | null>(null);
+
+  // Friends & Invites state
+  const [friendsTab, setFriendsTab] = useState<'friends' | 'requests' | 'search'>('friends');
+  const [friendsOverview, setFriendsOverview] = useState<FriendsOverviewDto>(EMPTY_FRIENDS);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<UserSearchItemDto[]>([]);
+  const [invitedIds, setInvitedIds] = useState<Record<string, boolean>>({});
+  const [incomingInvite, setIncomingInvite] = useState<SoloRoomInvite | null>(null);
+
+  chatOpenRef.current = chatOpen;
 
   const p1Timer = useMobileWcaTimer({
     inspectionEnabled: false,
@@ -97,16 +163,17 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
     },
   });
 
-  useEffect(() => {
-    return () => {
-      if (hubRef.current) {
-        hubRef.current.stop().catch(() => {});
-        hubRef.current = null;
-      }
-    };
-  }, []);
+  const loadFriends = useCallback(async () => {
+    if (!currentUserId) return;
+    try {
+      const data = await api.getFriends();
+      setFriendsOverview(data);
+    } catch {
+      // ignore if offline
+    }
+  }, [currentUserId]);
 
-  const ensureHub = async (): Promise<HubConnection> => {
+  const ensureHub = useCallback(async (): Promise<HubConnection> => {
     if (hubRef.current && hubRef.current.state === 'Connected') {
       return hubRef.current;
     }
@@ -124,12 +191,102 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
 
     conn.on('RoomStateUpdated', (snapshot: SoloRoomSnapshot) => {
       setRoom(snapshot);
+      setRematchFormat(snapshot.format);
+      if (snapshot.chatMessages) setChatMessages(snapshot.chatMessages);
+      if (snapshot.status === 'IN_PROGRESS') setInvitedIds({});
     });
+
+    conn.on('RoomChatMessage', (msg: SoloChatMessage) => {
+      setChatMessages((prev) => {
+        if (prev.some((x) => x.id === msg.id)) return prev;
+        return [...prev.slice(-99), msg];
+      });
+      if (
+        !chatOpenRef.current &&
+        currentUserId &&
+        msg.senderId.toLowerCase() !== currentUserId.toLowerCase()
+      ) {
+        setUnreadChat((c) => c + 1);
+      }
+    });
+
+    conn.on('RoomReaction', (_fromUserId: string, text: string) => {
+      setFloatingReaction(text);
+      setTimeout(() => setFloatingReaction((cur) => (cur === text ? null : cur)), 2400);
+    });
+
+    conn.on('RoomInviteReceived', (invite: SoloRoomInvite) => {
+      setIncomingInvite(invite);
+    });
+
+    conn.on('RoomInviteDeclined', (_roomCode: string, friendId: string, friendName: string) => {
+      setInvitedIds((prev) => {
+        const next = { ...prev };
+        delete next[friendId];
+        return next;
+      });
+      Alert.alert('Từ chối lời mời', `${friendName} đã từ chối lời mời vào phòng.`);
+    });
+
+    conn.on('FriendUpdated', () => {
+      void loadFriends();
+    });
+
+    conn.on('FriendPresenceChanged', (friendUserId: string, isOnline: boolean, inRoom: boolean) => {
+      setFriendsOverview((prev) => {
+        const updated = prev.friends.map((f) =>
+          f.userId.toLowerCase() === friendUserId.toLowerCase()
+            ? { ...f, isOnline, inRoom: isOnline && inRoom }
+            : f
+        );
+        updated.sort((a, b) => Number(b.isOnline) - Number(a.isOnline));
+        return { ...prev, friends: updated };
+      });
+    });
+
+    conn.onreconnected(() => {
+      setConnected(true);
+      void loadFriends();
+    });
+    conn.onclose(() => setConnected(false));
 
     await conn.start();
     hubRef.current = conn;
+    setConnected(true);
     return conn;
-  };
+  }, [currentUserId, loadFriends]);
+
+  // Connect hub automatically when in online mode & logged in
+  useEffect(() => {
+    if (mode !== 'online' || !currentUserId) return;
+    void loadFriends();
+    ensureHub().catch(() => {});
+  }, [mode, currentUserId, ensureHub, loadFriends]);
+
+  useEffect(() => {
+    return () => {
+      if (hubRef.current) {
+        hubRef.current.stop().catch(() => {});
+        hubRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (friendsTab !== 'search') return;
+    const q = searchQuery.trim();
+    if (q.length < 2) {
+      setSearchResults([]);
+      return;
+    }
+    const timer = setTimeout(() => {
+      api
+        .searchUsers(q)
+        .then(setSearchResults)
+        .catch(() => setSearchResults([]));
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery, friendsTab]);
 
   const handleCreateRoom = async () => {
     if (!currentUserId) {
@@ -144,6 +301,9 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
       const conn = await ensureHub();
       const snapshot = (await conn.invoke('CreateRoom', format)) as SoloRoomSnapshot;
       setRoom(snapshot);
+      setRematchFormat(snapshot.format);
+      setChatMessages(snapshot.chatMessages ?? []);
+      setUnreadChat(0);
     } catch (err) {
       Alert.alert('Không thể tạo phòng', err instanceof Error ? err.message : 'Lỗi kết nối SignalR.');
     } finally {
@@ -151,8 +311,8 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
     }
   };
 
-  const handleJoinRoom = async () => {
-    const code = roomInput.trim().toUpperCase();
+  const handleJoinRoom = async (overrideCode?: string) => {
+    const code = (overrideCode ?? roomInput).trim().toUpperCase();
     if (!code) return;
     if (!currentUserId) {
       Alert.alert('Cần đăng nhập', 'Đăng nhập tài khoản để vào phòng Online 1v1.', [
@@ -166,6 +326,10 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
       const conn = await ensureHub();
       const snapshot = (await conn.invoke('JoinRoom', code)) as SoloRoomSnapshot;
       setRoom(snapshot);
+      setRematchFormat(snapshot.format);
+      setChatMessages(snapshot.chatMessages ?? []);
+      setUnreadChat(0);
+      setIncomingInvite(null);
     } catch (err) {
       Alert.alert('Không thể vào phòng', err instanceof Error ? err.message : 'Mã phòng không tồn tại.');
     } finally {
@@ -180,6 +344,79 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
       } catch {}
     }
     setRoom(null);
+    setChatMessages([]);
+    setUnreadChat(0);
+    setInvitedIds({});
+  };
+
+  const handleSendChat = async (content: string, kind: 'text' | 'sticker') => {
+    const trimmed = content.trim();
+    if (!trimmed || !room || !hubRef.current) return;
+    try {
+      await hubRef.current.invoke('SendChatMessage', room.roomCode, trimmed, kind);
+      if (kind === 'text') setChatText('');
+    } catch {}
+  };
+
+  const handleRequestRematch = async () => {
+    if (!room || !hubRef.current) return;
+    try {
+      await hubRef.current.invoke('RequestRematch', room.roomCode, rematchFormat);
+    } catch (err) {
+      Alert.alert('Không thể đấu lại', err instanceof Error ? err.message : 'Thử lại sau.');
+    }
+  };
+
+  const handleCancelRematch = async () => {
+    if (!room || !hubRef.current) return;
+    try {
+      await hubRef.current.invoke('CancelRematch', room.roomCode);
+    } catch {}
+  };
+
+  const handleInviteFriend = async (friend: FriendItemDto) => {
+    try {
+      const conn = await ensureHub();
+      let code = room?.roomCode;
+      if (!code) {
+        const snap = (await conn.invoke('CreateRoom', format)) as SoloRoomSnapshot;
+        setRoom(snap);
+        setRematchFormat(snap.format);
+        setChatMessages(snap.chatMessages ?? []);
+        code = snap.roomCode;
+      }
+      await conn.invoke('InviteFriendToRoom', code, friend.userId);
+      setInvitedIds((prev) => ({ ...prev, [friend.userId]: true }));
+      Alert.alert('Đã gửi lời mời', `Đã mời ${friend.displayName} vào phòng #${code}!`);
+    } catch (err) {
+      Alert.alert('Không thể mời', err instanceof Error ? err.message : 'Thử lại sau.');
+    }
+  };
+
+  const handleDeclineInvite = async () => {
+    if (incomingInvite && hubRef.current) {
+      hubRef.current
+        .invoke('DeclineRoomInvite', incomingInvite.roomCode, incomingInvite.fromUserId)
+        .catch(() => {});
+    }
+    setIncomingInvite(null);
+  };
+
+  const handleAddFriendById = async (targetUserId: string) => {
+    try {
+      const res = await api.sendFriendRequest({ targetUserId });
+      Alert.alert('Kết bạn', res.message);
+      void loadFriends();
+      setSearchResults((prev) =>
+        prev.map((u) =>
+          u.userId === targetUserId
+            ? { ...u, relationStatus: res.status === 'ACCEPTED' ? 'FRIEND' : 'PENDING_OUT' }
+            : u
+        )
+      );
+    } catch (err) {
+      Alert.alert('Lỗi', err instanceof Error ? err.message : 'Không thể gửi lời mời.');
+    }
   };
 
   const nextLocalRound = () => {
@@ -187,6 +424,21 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
     setP2Ms(null);
     setScramble(generateScramble3x3());
   };
+
+  const rematchVotes = room?.rematchVotes ?? [];
+  const leftUserIds = room?.leftUserIds ?? [];
+  const myRematchVoted = Boolean(
+    currentUserId && rematchVotes.some((id) => id.toLowerCase() === currentUserId.toLowerCase())
+  );
+  const oppRematchVoted = Boolean(
+    opponentInRoom &&
+      rematchVotes.some((id) => id.toLowerCase() === opponentInRoom.userId.toLowerCase())
+  );
+  const opponentLeftRoom = Boolean(
+    opponentInRoom &&
+      leftUserIds.some((id) => id.toLowerCase() === opponentInRoom.userId.toLowerCase())
+  );
+  const onlineAvailableFriends = friendsOverview.friends.filter((f) => f.isOnline && !f.inRoom);
 
   return (
     <View style={styles.root}>
@@ -212,6 +464,37 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
           </Pressable>
         </View>
       </View>
+
+      {/* Incoming Room Invite Banner */}
+      {incomingInvite && (
+        <View style={[styles.inviteBanner, { backgroundColor: t.orangeSoft, borderColor: t.orange }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+            <Bell size={16} color={t.orange} />
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 12, fontWeight: '900', color: t.ink }} numberOfLines={1}>
+                {incomingInvite.fromDisplayName} mời đấu Solo ({incomingInvite.format})
+              </Text>
+              <Text style={{ fontSize: 11, fontFamily: t.mono, color: t.muted }}>
+                Phòng #{incomingInvite.roomCode}
+              </Text>
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            <Pressable
+              style={[styles.pillBtn, { backgroundColor: t.green }]}
+              onPress={() => void handleJoinRoom(incomingInvite.roomCode)}
+            >
+              <Text style={{ fontSize: 11, fontWeight: '900', color: '#fff' }}>Vào ngay</Text>
+            </Pressable>
+            <Pressable
+              style={[styles.pillBtn, { backgroundColor: t.surface, borderWidth: 1, borderColor: t.border }]}
+              onPress={() => void handleDeclineInvite()}
+            >
+              <X size={13} color={t.ink} />
+            </Pressable>
+          </View>
+        </View>
+      )}
 
       {mode === 'local' ? (
         <View style={[styles.splitWrap, { borderColor: t.borderStrong }]}>
@@ -297,20 +580,44 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
           <View style={[styles.roomBar, { backgroundColor: t.surface, borderColor: t.border }]}>
             <View>
               <Text style={{ fontSize: 10, fontWeight: '800', color: t.muted }}>
-                MÃ PHÒNG · {room.format} · VÁN #{room.currentRound}
+                {(room.matchNumber ?? 1) > 1 ? `TRẬN #${room.matchNumber} · ` : ''}
+                {room.format} · VÁN #{room.currentRound}
               </Text>
               <Text style={{ fontFamily: t.mono, fontSize: 18, fontWeight: '900', color: t.blue }}>
                 {room.roomCode}
               </Text>
             </View>
-            <Pressable
-              style={[styles.leaveBtn, { backgroundColor: t.redSoft }]}
-              onPress={() => void handleLeaveRoom()}
-            >
-              <LogOut size={15} color={t.red} />
-              <Text style={{ fontSize: 12, fontWeight: '800', color: t.red }}>Rời phòng</Text>
-            </Pressable>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Pressable
+                style={[styles.chatBtn, { backgroundColor: t.blueSoft }]}
+                onPress={() => {
+                  setChatOpen(true);
+                  setUnreadChat(0);
+                }}
+              >
+                <MessageCircle size={15} color={t.blue} />
+                <Text style={{ fontSize: 12, fontWeight: '800', color: t.blue }}>Chat</Text>
+                {unreadChat > 0 && (
+                  <View style={[styles.badgeDot, { backgroundColor: t.red }]}>
+                    <Text style={{ fontSize: 10, fontWeight: '900', color: '#fff' }}>{unreadChat}</Text>
+                  </View>
+                )}
+              </Pressable>
+              <Pressable
+                style={[styles.leaveBtn, { backgroundColor: t.redSoft }]}
+                onPress={() => void handleLeaveRoom()}
+              >
+                <LogOut size={15} color={t.red} />
+              </Pressable>
+            </View>
           </View>
+
+          {/* Floating sticker reaction */}
+          {floatingReaction && (
+            <View style={[styles.reactToast, { backgroundColor: t.orangeSoft, borderColor: t.orange }]}>
+              <Text style={{ fontSize: 14, fontWeight: '900', color: t.ink }}>{floatingReaction}</Text>
+            </View>
+          )}
 
           {/* Players Scoreboard */}
           <View style={styles.vsRow}>
@@ -347,76 +654,213 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
             </View>
           </View>
 
-          {/* Shared Scramble */}
-          <View style={[styles.scrBox, { backgroundColor: t.surface, borderColor: t.border }]}>
-            <Text style={{ fontFamily: t.mono, fontSize: 15, fontWeight: '700', color: t.ink, textAlign: 'center', lineHeight: 23 }}>
-              {room.currentScramble || 'Đang chờ bắt đầu...'}
-            </Text>
-          </View>
+          {/* Waiting room quick online friend invite */}
+          {room.status === 'WAITING' && onlineAvailableFriends.length > 0 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxHeight: 40 }}>
+              <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+                {onlineAvailableFriends.slice(0, 8).map((f) => {
+                  const invited = Boolean(invitedIds[f.userId]);
+                  return (
+                    <Pressable
+                      key={f.userId}
+                      disabled={invited}
+                      onPress={() => void handleInviteFriend(f)}
+                      style={[
+                        styles.pillBtn,
+                        {
+                          backgroundColor: invited ? t.greenSoft : t.surface,
+                          borderWidth: 1,
+                          borderColor: invited ? t.green : t.border,
+                        },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 11, fontWeight: '800', color: t.ink }}>
+                        ● {f.displayName} {invited ? '✓' : '· Mời'}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </ScrollView>
+          )}
 
-          {/* Live Online Timer Pad */}
-          <Pressable
-            style={[styles.onlinePad, { backgroundColor: t.surface, borderColor: t.border }]}
-            onPressIn={() => {
-              if (room.status === 'IN_PROGRESS' && hubRef.current) {
-                hubRef.current.invoke('UpdateStatus', room.roomCode, 'SOLVING').catch(() => {});
-              }
-              onlineTimer.handlePressIn();
-            }}
-            onPressOut={onlineTimer.handlePressOut}
-          >
-            <Text
-              style={[
-                styles.splitTime,
-                {
+          {/* Shared Scramble */}
+          {room.status !== 'FINISHED' && (
+            <View style={[styles.scrBox, { backgroundColor: t.surface, borderColor: t.border }]}>
+              <Text
+                style={{
                   fontFamily: t.mono,
-                  fontSize: 60,
-                  color:
-                    onlineTimer.phase === 'holding'
-                      ? t.red
-                      : onlineTimer.phase === 'ready'
-                        ? t.green
-                        : t.ink,
-                },
-              ]}
+                  fontSize: 14.5,
+                  fontWeight: '700',
+                  color: t.ink,
+                  textAlign: 'center',
+                  lineHeight: 22,
+                }}
+              >
+                {room.currentScramble || 'Đang chờ bắt đầu...'}
+              </Text>
+            </View>
+          )}
+
+          {/* Finished Rematch Panel OR Live Timer Pad */}
+          {room.status === 'FINISHED' ? (
+            <View style={[styles.onlinePad, { backgroundColor: t.surface, borderColor: t.border, gap: 10 }]}>
+              <Text style={{ fontSize: 22, fontWeight: '900', color: room.winnerId === currentUserId ? t.green : t.ink }}>
+                {room.winnerId === currentUserId
+                  ? '🏆 BẠN CHIẾN THẮNG!'
+                  : room.winnerId === null
+                    ? '🤝 TRẬN ĐẤU HÒA!'
+                    : 'BẠN ĐÃ THUA TRẬN NÀY'}
+              </Text>
+
+              {opponentLeftRoom ? (
+                <Text style={{ fontSize: 12.5, fontWeight: '700', color: t.red }}>
+                  Đối thủ đã rời phòng — không thể đấu lại.
+                </Text>
+              ) : (
+                <>
+                  {oppRematchVoted && !myRematchVoted && (
+                    <Text style={{ fontSize: 12.5, fontWeight: '900', color: t.orange }}>
+                      🔥 {opponentInRoom?.displayName} muốn đấu lại ngay!
+                    </Text>
+                  )}
+
+                  <View style={[styles.seg, { backgroundColor: t.segmentBg }]}>
+                    {(['FIRST_TO_5', 'BO5', 'AO5'] as const).map((f) => (
+                      <Pressable
+                        key={f}
+                        disabled={myRematchVoted}
+                        style={[styles.segBtn, rematchFormat === f && { backgroundColor: t.surface }]}
+                        onPress={() => setRematchFormat(f)}
+                      >
+                        <Text style={[styles.segText, { color: rematchFormat === f ? t.ink : t.muted }]}>
+                          {f === 'FIRST_TO_5' ? 'FT5' : f}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+
+                  {myRematchVoted ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: t.green }}>
+                        ✓ Đã sẵn sàng (1/2) · Chờ đối thủ...
+                      </Text>
+                      <Pressable
+                        style={[styles.pillBtn, { backgroundColor: t.segmentBg }]}
+                        onPress={() => void handleCancelRematch()}
+                      >
+                        <Text style={{ fontSize: 11.5, fontWeight: '800', color: t.ink }}>Hủy</Text>
+                      </Pressable>
+                    </View>
+                  ) : (
+                    <Pressable
+                      style={[styles.primaryBtn, { backgroundColor: t.green, marginBottom: 0, width: '90%' }]}
+                      onPress={() => void handleRequestRematch()}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <RotateCcw size={16} color="#fff" />
+                        <Text style={[styles.primaryBtnText, { color: '#fff' }]}>
+                          {oppRematchVoted ? 'Chấp nhận đấu lại ngay!' : 'Đấu lại (giữ nguyên phòng)'}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  )}
+                </>
+              )}
+
+              {opponentInRoom &&
+                !friendsOverview.friends.some(
+                  (f) => f.userId.toLowerCase() === opponentInRoom.userId.toLowerCase()
+                ) && (
+                  <Pressable
+                    style={[styles.pillBtn, { backgroundColor: t.orangeSoft, borderWidth: 1, borderColor: t.orange }]}
+                    onPress={() => void handleAddFriendById(opponentInRoom.userId)}
+                  >
+                    <UserPlus size={13} color={t.orange} />
+                    <Text style={{ fontSize: 12, fontWeight: '800', color: t.ink }}>
+                      Kết bạn với {opponentInRoom.displayName}
+                    </Text>
+                  </Pressable>
+                )}
+            </View>
+          ) : (
+            <Pressable
+              style={[styles.onlinePad, { backgroundColor: t.surface, borderColor: t.border }]}
+              onPressIn={() => {
+                if (room.status === 'IN_PROGRESS' && hubRef.current) {
+                  hubRef.current.invoke('UpdateStatus', room.roomCode, 'SOLVING').catch(() => {});
+                }
+                onlineTimer.handlePressIn();
+              }}
+              onPressOut={onlineTimer.handlePressOut}
             >
-              {room.status === 'FINISHED'
-                ? room.winnerId === currentUserId
-                  ? 'THẮNG!'
-                  : 'XONG'
-                : onlineTimer.phase === 'running'
+              <Text
+                style={[
+                  styles.splitTime,
+                  {
+                    fontFamily: t.mono,
+                    fontSize: 58,
+                    color:
+                      onlineTimer.phase === 'holding'
+                        ? t.red
+                        : onlineTimer.phase === 'ready'
+                          ? t.green
+                          : t.ink,
+                  },
+                ]}
+              >
+                {onlineTimer.phase === 'running'
                   ? formatMs(onlineTimer.elapsedMs)
                   : formatMs(onlineTimer.elapsedMs || 0)}
-            </Text>
-            <Text style={{ fontSize: 12, fontWeight: '600', color: t.muted, marginTop: 8 }}>
-              {room.status === 'WAITING'
-                ? 'Đang chờ đối thủ vào phòng (hỗ trợ đấu chéo với bản Web)...'
-                : room.status === 'FINISHED'
-                  ? 'Trận đấu đã kết thúc!'
+              </Text>
+              <Text style={{ fontSize: 12, fontWeight: '600', color: t.muted, marginTop: 8, textAlign: 'center' }}>
+                {room.status === 'WAITING'
+                  ? 'Đang chờ đối thủ vào phòng (hỗ trợ đấu chéo với bản Web)...'
                   : meInRoom?.submittedCurrentRound
                     ? 'Đã gửi kết quả · Đang chờ đối thủ hoàn thành...'
                     : 'Nhấn giữ 0.3s → thả để bắt đầu ván đấu'}
-            </Text>
-          </Pressable>
+              </Text>
+            </Pressable>
+          )}
+
+          {/* Quick Sticker Bar */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxHeight: 38 }}>
+            <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+              {STICKER_PACK.slice(0, 6).map((st) => (
+                <Pressable
+                  key={st}
+                  style={[styles.stickerChip, { backgroundColor: t.surface, borderColor: t.border }]}
+                  onPress={() => void handleSendChat(st, 'sticker')}
+                >
+                  <Text style={{ fontSize: 11.5, fontWeight: '800', color: t.ink }}>{st}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </ScrollView>
         </View>
       ) : (
-        <View style={styles.onlineWrap}>
+        <ScrollView contentContainerStyle={styles.lobbyScroll} showsVerticalScrollIndicator={false}>
+          {/* Create / Join Card */}
           <View style={[styles.onlineCard, { backgroundColor: t.surface, borderColor: t.border }]}>
-            <Swords size={28} color={t.blue} />
+            <Swords size={26} color={t.blue} />
             <Text style={[styles.onlineTitle, { color: t.ink }]}>Phòng đấu Online 1v1</Text>
             <Text style={[styles.onlineSub, { color: t.muted }]}>
-              Kết nối real-time SignalR tới máy chủ RubikTrainer — đấu trực tiếp giữa điện thoại và trình duyệt Web!
+              Đấu trực tiếp giữa điện thoại và Web — hỗ trợ Chat, Icon, Đấu lại và Mời bạn Online!
             </Text>
 
             <View style={[styles.seg, { backgroundColor: t.segmentBg, width: '100%', marginBottom: 12 }]}>
-              {(['BO5', 'AO5'] as const).map((f) => (
+              {(['FIRST_TO_5', 'BO5', 'AO5'] as const).map((f) => (
                 <Pressable
                   key={f}
-                  style={[styles.segBtn, { flex: 1, alignItems: 'center' }, format === f && { backgroundColor: t.surface }]}
+                  style={[
+                    styles.segBtn,
+                    { flex: 1, alignItems: 'center' },
+                    format === f && { backgroundColor: t.surface },
+                  ]}
                   onPress={() => setFormat(f)}
                 >
                   <Text style={[styles.segText, { color: format === f ? t.ink : t.muted }]}>
-                    {f === 'BO5' ? 'Best of 5' : 'WCA Ao5'}
+                    {f === 'FIRST_TO_5' ? 'FT5' : f === 'BO5' ? 'BO5' : 'WCA Ao5'}
                   </Text>
                 </Pressable>
               ))}
@@ -431,7 +875,7 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                 <ActivityIndicator size="small" color="#fff" />
               ) : (
                 <Text style={[styles.primaryBtnText, { color: t.mode === 'dark' ? '#000' : '#fff' }]}>
-                  Tạo phòng mới ({format})
+                  Tạo phòng mới ({format === 'FIRST_TO_5' ? 'FT5' : format})
                 </Text>
               )}
             </Pressable>
@@ -457,8 +901,320 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
               </Pressable>
             </View>
           </View>
-        </View>
+
+          {/* Friends & Online Invites Card */}
+          {currentUserId && (
+            <View style={[styles.friendsCard, { backgroundColor: t.surface, borderColor: t.border }]}>
+              <View style={styles.friendsHeader}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Users size={16} color={t.blue} />
+                  <Text style={{ fontSize: 14, fontWeight: '900', color: t.ink }}>
+                    Bạn bè ({friendsOverview.friends.filter((f) => f.isOnline).length} online)
+                  </Text>
+                </View>
+                <View style={[styles.seg, { backgroundColor: t.segmentBg }]}>
+                  {(
+                    [
+                      { k: 'friends', l: 'Bạn bè' },
+                      {
+                        k: 'requests',
+                        l:
+                          friendsOverview.incomingRequests.length > 0
+                            ? `Lời mời (${friendsOverview.incomingRequests.length})`
+                            : 'Lời mời',
+                      },
+                      { k: 'search', l: 'Thêm' },
+                    ] as const
+                  ).map((item) => (
+                    <Pressable
+                      key={item.k}
+                      style={[
+                        styles.segBtn,
+                        { paddingHorizontal: 9 },
+                        friendsTab === item.k && { backgroundColor: t.surface },
+                      ]}
+                      onPress={() => setFriendsTab(item.k)}
+                    >
+                      <Text
+                        style={[
+                          styles.segText,
+                          { fontSize: 11, color: friendsTab === item.k ? t.ink : t.muted },
+                        ]}
+                      >
+                        {item.l}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+
+              {friendsTab === 'friends' ? (
+                friendsOverview.friends.length === 0 ? (
+                  <Text style={{ fontSize: 12, color: t.muted, textAlign: 'center', paddingVertical: 12 }}>
+                    Chưa có bạn bè. Chọn tab "Thêm" để tìm username và kết bạn!
+                  </Text>
+                ) : (
+                  <View style={{ gap: 8 }}>
+                    {friendsOverview.friends.map((f) => {
+                      const invited = Boolean(invitedIds[f.userId]);
+                      return (
+                        <View
+                          key={f.userId}
+                          style={[styles.friendRow, { backgroundColor: t.bg, borderColor: t.border }]}
+                        >
+                          <View style={{ flex: 1 }}>
+                            <Text style={{ fontSize: 13, fontWeight: '800', color: t.ink }}>
+                              {f.isOnline ? '🟢 ' : '⚪ '}
+                              {f.displayName}
+                            </Text>
+                            <Text style={{ fontSize: 11, color: t.muted }}>
+                              @{f.username} · {f.soloWins}W-{f.soloLosses}L
+                              {f.inRoom ? ' · Đang trong phòng' : ''}
+                            </Text>
+                          </View>
+                          {f.isOnline && !f.inRoom && (
+                            <Pressable
+                              disabled={!connected || invited}
+                              onPress={() => void handleInviteFriend(f)}
+                              style={[
+                                styles.pillBtn,
+                                { backgroundColor: invited ? t.greenSoft : t.blue },
+                              ]}
+                            >
+                              <Text
+                                style={{
+                                  fontSize: 11.5,
+                                  fontWeight: '800',
+                                  color: invited ? t.green : t.mode === 'dark' ? '#000' : '#fff',
+                                }}
+                              >
+                                {invited ? 'Đã mời ✓' : 'Mời đấu'}
+                              </Text>
+                            </Pressable>
+                          )}
+                        </View>
+                      );
+                    })}
+                  </View>
+                )
+              ) : friendsTab === 'requests' ? (
+                friendsOverview.incomingRequests.length === 0 ? (
+                  <Text style={{ fontSize: 12, color: t.muted, textAlign: 'center', paddingVertical: 12 }}>
+                    Không có lời mời kết bạn nào.
+                  </Text>
+                ) : (
+                  <View style={{ gap: 8 }}>
+                    {friendsOverview.incomingRequests.map((req) => (
+                      <View
+                        key={req.friendshipId}
+                        style={[styles.friendRow, { backgroundColor: t.bg, borderColor: t.border }]}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 13, fontWeight: '800', color: t.ink }}>
+                            {req.displayName}
+                          </Text>
+                          <Text style={{ fontSize: 11, color: t.muted }}>@{req.username}</Text>
+                        </View>
+                        <View style={{ flexDirection: 'row', gap: 6 }}>
+                          <Pressable
+                            style={[styles.pillBtn, { backgroundColor: t.green }]}
+                            onPress={async () => {
+                              await api.acceptFriendRequest(req.friendshipId);
+                              void loadFriends();
+                            }}
+                          >
+                            <Check size={13} color="#fff" />
+                          </Pressable>
+                          <Pressable
+                            style={[styles.pillBtn, { backgroundColor: t.redSoft }]}
+                            onPress={async () => {
+                              await api.declineFriendRequest(req.friendshipId);
+                              void loadFriends();
+                            }}
+                          >
+                            <X size={13} color={t.red} />
+                          </Pressable>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                )
+              ) : (
+                <View style={{ gap: 8 }}>
+                  <View style={[styles.searchBox, { backgroundColor: t.bg, borderColor: t.border }]}>
+                    <Search size={14} color={t.muted} />
+                    <TextInput
+                      style={{ flex: 1, color: t.ink, fontSize: 12.5, paddingVertical: 6 }}
+                      placeholder="Tìm username hoặc tên (≥2 ký tự)..."
+                      placeholderTextColor={t.muted}
+                      value={searchQuery}
+                      onChangeText={setSearchQuery}
+                    />
+                  </View>
+                  {searchResults.map((u) => (
+                    <View
+                      key={u.userId}
+                      style={[styles.friendRow, { backgroundColor: t.bg, borderColor: t.border }]}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 13, fontWeight: '800', color: t.ink }}>
+                          {u.isOnline ? '🟢 ' : '⚪ '}
+                          {u.displayName}
+                        </Text>
+                        <Text style={{ fontSize: 11, color: t.muted }}>@{u.username}</Text>
+                      </View>
+                      {u.relationStatus === 'FRIEND' ? (
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: t.green }}>Bạn bè ✓</Text>
+                      ) : u.relationStatus === 'PENDING_OUT' ? (
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: t.muted }}>Đã gửi</Text>
+                      ) : (
+                        <Pressable
+                          style={[styles.pillBtn, { backgroundColor: t.blue }]}
+                          onPress={() => void handleAddFriendById(u.userId)}
+                        >
+                          <Text style={{ fontSize: 11, fontWeight: '800', color: t.mode === 'dark' ? '#000' : '#fff' }}>
+                            Kết bạn
+                          </Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  ))}
+                </View>
+              )}
+            </View>
+          )}
+        </ScrollView>
       )}
+
+      {/* In-Match Chat & Sticker Modal */}
+      <Modal visible={chatOpen} animationType="slide" transparent onRequestClose={() => setChatOpen(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.chatSheet, { backgroundColor: t.surface, borderColor: t.border }]}>
+            <View style={styles.chatHeader}>
+              <Text style={{ fontSize: 15, fontWeight: '900', color: t.ink }}>
+                Chat trong trận ({chatMessages.length})
+              </Text>
+              <Pressable onPress={() => setChatOpen(false)} hitSlop={8}>
+                <X size={20} color={t.ink} />
+              </Pressable>
+            </View>
+
+            <ScrollView style={styles.chatList} contentContainerStyle={{ gap: 8, paddingBottom: 10 }}>
+              {chatMessages.length === 0 ? (
+                <Text style={{ fontSize: 12, color: t.muted, textAlign: 'center', marginTop: 24 }}>
+                  Chưa có tin nhắn. Gửi lời chào hoặc chọn bộ Icon bên dưới!
+                </Text>
+              ) : (
+                chatMessages.map((m) => {
+                  if (m.kind === 'system') {
+                    return (
+                      <View key={m.id} style={{ alignItems: 'center' }}>
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: t.orange }}>
+                          {m.content}
+                        </Text>
+                      </View>
+                    );
+                  }
+                  const isMe =
+                    currentUserId && m.senderId.toLowerCase() === currentUserId.toLowerCase();
+                  return (
+                    <View key={m.id} style={{ alignItems: isMe ? 'flex-end' : 'flex-start' }}>
+                      <Text style={{ fontSize: 10, fontWeight: '700', color: t.muted, marginBottom: 2 }}>
+                        {isMe ? 'Bạn' : m.senderName}
+                      </Text>
+                      <View
+                        style={[
+                          styles.chatBubble,
+                          {
+                            backgroundColor:
+                              m.kind === 'sticker'
+                                ? t.orangeSoft
+                                : isMe
+                                  ? t.blue
+                                  : t.segmentBg,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            fontSize: m.kind === 'sticker' ? 14 : 13,
+                            fontWeight: m.kind === 'sticker' ? '900' : '600',
+                            color:
+                              m.kind === 'sticker'
+                                ? t.ink
+                                : isMe
+                                  ? t.mode === 'dark'
+                                    ? '#000'
+                                    : '#fff'
+                                  : t.ink,
+                          }}
+                        >
+                          {m.content}
+                        </Text>
+                      </View>
+                    </View>
+                  );
+                })
+              )}
+            </ScrollView>
+
+            {/* Sticker / Emoji Tray */}
+            {showStickers && (
+              <View style={[styles.stickerTray, { backgroundColor: t.bg, borderColor: t.border }]}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  {STICKER_PACK.map((st) => (
+                    <Pressable
+                      key={st}
+                      style={[styles.stickerChip, { backgroundColor: t.surface, borderColor: t.border }]}
+                      onPress={() => {
+                        void handleSendChat(st, 'sticker');
+                        setShowStickers(false);
+                      }}
+                    >
+                      <Text style={{ fontSize: 11.5, fontWeight: '800', color: t.ink }}>{st}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+                  {EMOJI_ROW.map((em) => (
+                    <Pressable
+                      key={em}
+                      style={[styles.emojiBtn, { backgroundColor: t.surface, borderColor: t.border }]}
+                      onPress={() => setChatText((prev) => `${prev}${em}`)}
+                    >
+                      <Text style={{ fontSize: 17 }}>{em}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            )}
+
+            <View style={styles.chatInputRow}>
+              <Pressable
+                style={[styles.pillBtn, { backgroundColor: showStickers ? t.orangeSoft : t.segmentBg }]}
+                onPress={() => setShowStickers((v) => !v)}
+              >
+                <Text style={{ fontSize: 13, fontWeight: '800', color: t.ink }}>😀 Icon</Text>
+              </Pressable>
+              <TextInput
+                style={[styles.chatInput, { backgroundColor: t.bg, borderColor: t.border, color: t.ink }]}
+                placeholder="Nhập tin nhắn..."
+                placeholderTextColor={t.muted}
+                value={chatText}
+                onChangeText={setChatText}
+                maxLength={300}
+                onSubmitEditing={() => void handleSendChat(chatText, 'text')}
+              />
+              <Pressable
+                style={[styles.sendBtn, { backgroundColor: t.blue }]}
+                onPress={() => void handleSendChat(chatText, 'text')}
+              >
+                <Send size={15} color={t.mode === 'dark' ? '#000' : '#fff'} />
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -476,8 +1232,26 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: 18, fontWeight: '900' },
   seg: { flexDirection: 'row', borderRadius: 12, padding: 3 },
-  segBtn: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 9 },
+  segBtn: { paddingHorizontal: 11, paddingVertical: 6, borderRadius: 9 },
   segText: { fontSize: 11.5, fontWeight: '700' },
+  inviteBanner: {
+    marginHorizontal: 14,
+    marginBottom: 8,
+    borderWidth: 1.5,
+    borderRadius: 14,
+    padding: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  pillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
   splitWrap: {
     flex: 1,
     marginHorizontal: 14,
@@ -503,17 +1277,37 @@ const styles = StyleSheet.create({
   scoreText: { fontSize: 13, fontWeight: '900', color: '#fff' },
   midScramble: { flex: 1, fontSize: 12.5, fontWeight: '700', color: '#f4f4f6', textAlign: 'center', lineHeight: 18 },
   midRefresh: { width: 34, height: 34, borderRadius: 10, backgroundColor: '#1f232c', alignItems: 'center', justifyContent: 'center' },
-  onlineWrap: { flex: 1, paddingHorizontal: 14, justifyContent: 'center' },
-  onlineCard: { borderWidth: 1, borderRadius: 20, padding: 20, alignItems: 'center' },
-  onlineTitle: { fontSize: 17, fontWeight: '800', marginTop: 10 },
-  onlineSub: { fontSize: 13, lineHeight: 19, textAlign: 'center', marginTop: 6, marginBottom: 14 },
+  lobbyScroll: { paddingHorizontal: 14, paddingBottom: 24, gap: 12 },
+  onlineCard: { borderWidth: 1, borderRadius: 20, padding: 18, alignItems: 'center' },
+  onlineTitle: { fontSize: 17, fontWeight: '800', marginTop: 8 },
+  onlineSub: { fontSize: 12.5, lineHeight: 18, textAlign: 'center', marginTop: 6, marginBottom: 12 },
   primaryBtn: { width: '100%', minHeight: 46, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
   primaryBtnText: { fontSize: 14, fontWeight: '800' },
   joinRow: { flexDirection: 'row', gap: 8, width: '100%' },
   input: { flex: 1, minHeight: 44, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, fontSize: 13 },
   joinBtn: { minWidth: 68, minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   joinBtnText: { fontSize: 13.5, fontWeight: '800' },
-  roomActiveWrap: { flex: 1, paddingHorizontal: 14, paddingBottom: 8, gap: 10 },
+  friendsCard: { borderWidth: 1, borderRadius: 20, padding: 14, gap: 10 },
+  friendsHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 },
+  friendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+  },
+  roomActiveWrap: { flex: 1, paddingHorizontal: 14, paddingBottom: 8, gap: 8 },
   roomBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -523,7 +1317,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
   },
-  leaveBtn: {
+  chatBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
@@ -531,11 +1325,33 @@ const styles = StyleSheet.create({
     minHeight: 34,
     borderRadius: 999,
   },
+  badgeDot: {
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  leaveBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reactToast: {
+    alignSelf: 'center',
+    borderWidth: 1.5,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 5,
+  },
   vsRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  vsCard: { flex: 1, borderWidth: 1, borderRadius: 16, padding: 12, alignItems: 'center' },
+  vsCard: { flex: 1, borderWidth: 1, borderRadius: 16, padding: 10, alignItems: 'center' },
   vsName: { fontSize: 13, fontWeight: '800' },
-  vsScore: { fontSize: 28, fontWeight: '900', marginVertical: 2 },
-  scrBox: { borderWidth: 1, borderRadius: 16, padding: 12 },
+  vsScore: { fontSize: 26, fontWeight: '900', marginVertical: 2 },
+  scrBox: { borderWidth: 1, borderRadius: 16, padding: 11 },
   onlinePad: {
     flex: 1,
     borderWidth: 1,
@@ -544,4 +1360,38 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 16,
   },
+  stickerChip: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'flex-end',
+  },
+  chatSheet: {
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderWidth: 1,
+    padding: 14,
+    maxHeight: '78%',
+    gap: 10,
+  },
+  chatHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  chatList: { minHeight: 180, maxHeight: 300 },
+  chatBubble: { maxWidth: '82%', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8 },
+  stickerTray: { borderWidth: 1, borderRadius: 14, padding: 10 },
+  emojiBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chatInputRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  chatInput: { flex: 1, minHeight: 40, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, fontSize: 13 },
+  sendBtn: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
 });

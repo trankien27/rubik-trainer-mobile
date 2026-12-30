@@ -29,7 +29,6 @@ import {
   offlineCache,
 } from './src/lib/offlineSync';
 import { DailyScreen } from './src/screens/DailyScreen';
-import { HandbookScreen } from './src/screens/HandbookScreen';
 import { LeaderboardScreen } from './src/screens/LeaderboardScreen';
 import { MoreScreen } from './src/screens/MoreScreen';
 import { ProfileSettingsScreen } from './src/screens/ProfileSettingsScreen';
@@ -760,15 +759,6 @@ function AppShell() {
               currentUserId={user?.id ?? null}
               hapticEnabled={hapticEnabled}
               onOpenLogin={() => setShowProfile(true)}
-            />
-          ) : activeTab === 'handbook' ? (
-            <HandbookScreen
-              isLoggedIn={Boolean(user)}
-              inspectionEnabled={inspectionEnabled}
-              hapticEnabled={hapticEnabled}
-              hideHudRunning={hideHudRunning}
-              learnedIds={learnedIds}
-              onToggleLearned={handleToggleLearned}
             />
           ) : activeTab === 'rank' ? (
             <LeaderboardScreen currentUserId={user?.id ?? null} />
