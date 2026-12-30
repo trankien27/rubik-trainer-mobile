@@ -275,7 +275,7 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
   useEffect(() => {
     if (friendsTab !== 'search') return;
     const q = searchQuery.trim();
-    if (q.length < 2) {
+    if (q.length < 1) {
       setSearchResults([]);
       return;
     }
@@ -284,7 +284,7 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
         .searchUsers(q)
         .then(setSearchResults)
         .catch(() => setSearchResults([]));
-    }, 300);
+    }, 240);
     return () => clearTimeout(timer);
   }, [searchQuery, friendsTab]);
 
@@ -1045,7 +1045,7 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                     <Search size={14} color={t.muted} />
                     <TextInput
                       style={{ flex: 1, color: t.ink, fontSize: 12.5, paddingVertical: 6 }}
-                      placeholder="Tìm username hoặc tên (≥2 ký tự)..."
+                      placeholder="Tìm tên hiển thị (có/không dấu) hoặc username..."
                       placeholderTextColor={t.muted}
                       value={searchQuery}
                       onChangeText={setSearchQuery}
