@@ -12,7 +12,17 @@ import {
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Check, ExternalLink, Play, PlayCircle, RotateCcw, Search, X } from 'lucide-react-native';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  Play,
+  PlayCircle,
+  RotateCcw,
+  Search,
+  X,
+} from 'lucide-react-native';
 import { CfopSplitPanel } from '../components/CfopSplitPanel';
 import { LastLayerPreview2D } from '../components/LastLayerPreview2D';
 import { CFOP_HANDBOOK, type CfopCase, type CfopCategoryKey } from '../data/cfopHandbook';
@@ -36,10 +46,16 @@ interface HandbookScreenProps {
   hapticEnabled: boolean;
   hideHudRunning: boolean;
   learnedIds: Set<string>;
+  initialCategory?: CfopCategoryKey;
   onToggleLearned: (caseId: string, category: CfopCategoryKey) => void;
 }
 
-type FlatCase = CfopCase & { groupTitle: string };
+type FlatCase = CfopCase & { groupId: string; groupTitle: string };
+
+function getZbllSubTag(label: string): string | null {
+  const m = /\(([^)]+)\)/.exec(label);
+  return m ? m[1] : null;
+}
 
 export function HandbookScreen({
   isLoggedIn,
@@ -47,15 +63,33 @@ export function HandbookScreen({
   hapticEnabled,
   hideHudRunning,
   learnedIds,
+  initialCategory,
   onToggleLearned,
 }: HandbookScreenProps) {
   const t = useTheme();
   const [subMode, setSubMode] = useState<'handbook' | 'splits'>('handbook');
-  const [cat, setCat] = useState<CfopCategoryKey>('pll');
+  const [cat, setCat] = useState<CfopCategoryKey>(initialCategory ?? 'pll');
+  const [selectedGroupId, setSelectedGroupId] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'unlearned' | 'learned'>('all');
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<FlatCase | null>(null);
   const [practiceMode, setPracticeMode] = useState(false);
   const [practiceMap, setPracticeMap] = useState<Record<string, number[]>>({});
+
+  useEffect(() => {
+    if (initialCategory) {
+      setCat(initialCategory);
+      setSubMode('handbook');
+      setSelectedGroupId('all');
+      setQuery('');
+    }
+  }, [initialCategory]);
+
+  const handleSelectCat = (nextCat: CfopCategoryKey) => {
+    setCat(nextCat);
+    setSelectedGroupId('all');
+    setQuery('');
+  };
 
   useEffect(() => {
     AsyncStorage.getItem(ALG_PRACTICE_KEY)
@@ -97,33 +131,52 @@ export function HandbookScreen({
     },
   });
 
+  const groups = useMemo(() => CFOP_HANDBOOK[cat] || [], [cat]);
+
   const allCases = useMemo(() => {
-    const groups = CFOP_HANDBOOK[cat] || [];
     const flat: FlatCase[] = [];
     for (const g of groups) {
       for (const c of g.cases) {
-        flat.push({ ...c, groupTitle: g.title });
+        flat.push({ ...c, groupId: g.id, groupTitle: g.title });
       }
     }
     return flat;
-  }, [cat]);
+  }, [groups]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return allCases;
-    return allCases.filter(
-      (c) =>
+    return allCases.filter((c) => {
+      if (selectedGroupId !== 'all' && c.groupId !== selectedGroupId) return false;
+      const isLearned = learnedIds.has(c.id);
+      if (statusFilter === 'learned' && !isLearned) return false;
+      if (statusFilter === 'unlearned' && isLearned) return false;
+      if (!q) return true;
+      return (
         c.code.toLowerCase().includes(q) ||
         c.label.toLowerCase().includes(q) ||
         c.algorithm.toLowerCase().includes(q) ||
         c.groupTitle.toLowerCase().includes(q)
-    );
-  }, [allCases, query]);
+      );
+    });
+  }, [allCases, selectedGroupId, statusFilter, learnedIds, query]);
 
   const learnedCount = useMemo(
     () => allCases.filter((c) => learnedIds.has(c.id)).length,
     [allCases, learnedIds]
   );
+
+  const selectedIndex = useMemo(
+    () => (selected ? filtered.findIndex((item) => item.id === selected.id) : -1),
+    [filtered, selected]
+  );
+
+  const handleStepSelected = (delta: -1 | 1) => {
+    if (selectedIndex < 0) return;
+    const nextIdx = selectedIndex + delta;
+    if (nextIdx < 0 || nextIdx >= filtered.length) return;
+    algTimer.reset();
+    setSelected(filtered[nextIdx]);
+  };
 
   const selectedRef = useMemo(
     () => (selected ? getCfopCaseReference(selected.id) : null),
@@ -140,7 +193,11 @@ export function HandbookScreen({
     <View style={styles.root}>
       <View style={styles.topBar}>
         <Text style={[styles.title, { color: t.ink }]}>
-          {subMode === 'handbook' ? 'Cẩm nang CFOP' : 'Đo 4 pha CFOP'}
+          {subMode === 'handbook'
+            ? cat === 'zbll'
+              ? 'Bộ công thức ZBLL'
+              : 'Cẩm nang CFOP'
+            : 'Đo 4 pha CFOP'}
         </Text>
         <View style={[styles.seg, { backgroundColor: t.segmentBg, padding: 2 }]}>
           <Pressable
@@ -188,53 +245,182 @@ export function HandbookScreen({
                 {learnedCount}/{allCases.length} đã thuộc
               </Text>
             </View>
-            <View style={[styles.seg, { backgroundColor: t.segmentBg }]}>
-          {(
-            [
-              { key: 'pll', label: 'PLL (21)' },
-              { key: 'oll', label: 'OLL (57)' },
-              { key: 'f2l', label: 'F2L (41)' },
-              { key: 'zbll', label: 'ZBLL (472)' },
-            ] as Array<{ key: CfopCategoryKey; label: string }>
-          ).map((tab) => (
-            <Pressable
-              key={tab.key}
-              style={[styles.segBtn, cat === tab.key && { backgroundColor: t.surface }]}
-              onPress={() => setCat(tab.key)}
-            >
-              <Text
-                style={[styles.segText, { color: cat === tab.key ? t.ink : t.muted }]}
-              >
-                {tab.label}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-      </View>
+            <View style={[styles.progressTrack, { backgroundColor: t.segmentBg }]}>
+              <View
+                style={[
+                  styles.progressFill,
+                  {
+                    backgroundColor: t.green,
+                    width: `${allCases.length > 0 ? Math.round((learnedCount / allCases.length) * 100) : 0}%`,
+                  },
+                ]}
+              />
+            </View>
+            <View style={[styles.seg, { backgroundColor: t.segmentBg, borderWidth: 1, borderColor: t.border }]}>
+              {(
+                [
+                  { key: 'pll', label: 'PLL (21)' },
+                  { key: 'oll', label: 'OLL (57)' },
+                  { key: 'f2l', label: 'F2L (41)' },
+                  { key: 'zbll', label: 'ZBLL (472)' },
+                ] as Array<{ key: CfopCategoryKey; label: string }>
+              ).map((tab) => (
+                <Pressable
+                  key={tab.key}
+                  style={[styles.segBtn, cat === tab.key && { backgroundColor: t.surface }]}
+                  onPress={() => handleSelectCat(tab.key)}
+                >
+                  <Text
+                    style={[styles.segText, { color: cat === tab.key ? t.ink : t.muted }]}
+                    numberOfLines={1}
+                  >
+                    {tab.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
 
-      {/* Search */}
-      <View style={[styles.searchWrap, { backgroundColor: t.surface, borderColor: t.border }]}>
-        <Search size={15} color={t.muted} />
-        <TextInput
-          style={[styles.searchInput, { color: t.ink }]}
-          placeholder={`Tìm nhanh ${cat.toUpperCase()} (VD: T, Sune, U1...)`}
-          placeholderTextColor={t.muted}
-          value={query}
-          onChangeText={setQuery}
-        />
-      </View>
+          {/* Group Filter Pills (especially helpful for ZBLL 7 OCLL subsets: T, U, L, H, Pi, S, AS) */}
+          {groups.length > 1 && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ maxHeight: 38, marginBottom: 8 }}
+              contentContainerStyle={{ paddingHorizontal: 14, gap: 6, alignItems: 'center' }}
+            >
+              <Pressable
+                style={[
+                  styles.filterPill,
+                  {
+                    backgroundColor: selectedGroupId === 'all' ? t.ink : t.surface,
+                    borderColor: selectedGroupId === 'all' ? t.ink : t.border,
+                  },
+                ]}
+                onPress={() => setSelectedGroupId('all')}
+              >
+                <Text
+                  style={[
+                    styles.filterPillText,
+                    { color: selectedGroupId === 'all' ? t.bg : t.ink },
+                  ]}
+                >
+                  Tất cả ({allCases.length})
+                </Text>
+              </Pressable>
+              {groups.map((g) => {
+                const active = selectedGroupId === g.id;
+                const shortTitle =
+                  cat === 'zbll'
+                    ? `${g.section.replace(/^ZBLL\s+/i, '')} (${g.cases.length})`
+                    : `${g.title} (${g.cases.length})`;
+                return (
+                  <Pressable
+                    key={g.id}
+                    style={[
+                      styles.filterPill,
+                      {
+                        backgroundColor: active ? t.ink : t.surface,
+                        borderColor: active ? t.ink : t.border,
+                      },
+                    ]}
+                    onPress={() => setSelectedGroupId(g.id)}
+                  >
+                    <Text
+                      style={[
+                        styles.filterPillText,
+                        { color: active ? t.bg : t.ink },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {shortTitle}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          )}
+
+          {/* Search + Status Filter */}
+          <View style={styles.searchRow}>
+            <View style={[styles.searchWrap, { flex: 1, marginHorizontal: 0, marginBottom: 0, backgroundColor: t.surface, borderColor: t.border }]}>
+              <Search size={15} color={t.muted} />
+              <TextInput
+                style={[styles.searchInput, { color: t.ink }]}
+                placeholder={
+                  cat === 'zbll'
+                    ? 'Tìm ZBLL (VD: T-1, U-12, BBFF...)'
+                    : `Tìm nhanh ${cat.toUpperCase()} (VD: T, Sune, U1...)`
+                }
+                placeholderTextColor={t.muted}
+                value={query}
+                onChangeText={setQuery}
+              />
+              {query.length > 0 && (
+                <Pressable onPress={() => setQuery('')} hitSlop={6}>
+                  <X size={14} color={t.muted} />
+                </Pressable>
+              )}
+            </View>
+          </View>
+
+          <View style={styles.statusRow}>
+            {(
+              [
+                { id: 'all', label: 'Tất cả' },
+                { id: 'unlearned', label: 'Chưa thuộc' },
+                { id: 'learned', label: 'Đã thuộc' },
+              ] as const
+            ).map((opt) => {
+              const active = statusFilter === opt.id;
+              return (
+                <Pressable
+                  key={opt.id}
+                  style={[
+                    styles.statusChip,
+                    {
+                      backgroundColor: active ? t.ink : t.surface,
+                      borderColor: active ? t.ink : t.border,
+                    },
+                  ]}
+                  onPress={() => setStatusFilter(opt.id)}
+                >
+                  <Text style={{ fontSize: 11, fontWeight: '800', color: active ? t.bg : t.muted }}>
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+            <Text style={{ marginLeft: 'auto', fontSize: 11, fontWeight: '700', color: t.muted }}>
+              {filtered.length} trường hợp
+            </Text>
+          </View>
 
       {/* 3-Column Visual Grid */}
       <FlatList
-        key={cat}
+        key={`${cat}-${selectedGroupId}-${statusFilter}`}
         data={filtered}
         numColumns={3}
         keyExtractor={(item) => item.id}
         columnWrapperStyle={styles.gridRow}
         contentContainerStyle={styles.gridContent}
+        initialNumToRender={18}
+        maxToRenderPerBatch={18}
+        windowSize={7}
+        ListEmptyComponent={
+          <View style={[styles.emptyBox, { backgroundColor: t.surface, borderColor: t.border }]}>
+            <Text style={{ fontSize: 13, fontWeight: '800', color: t.ink }}>
+              Không tìm thấy trường hợp phù hợp
+            </Text>
+            <Text style={{ fontSize: 11.5, color: t.muted, marginTop: 4, textAlign: 'center' }}>
+              Thử đổi bộ lọc nhóm hoặc xóa từ khóa tìm kiếm.
+            </Text>
+          </View>
+        }
         renderItem={({ item }) => {
           const learned = learnedIds.has(item.id);
           const imgSrc = CFOP_IMAGES[item.image];
+          const zbllSub = cat === 'zbll' ? getZbllSubTag(item.label) : null;
           return (
             <Pressable
               style={[
@@ -258,7 +444,7 @@ export function HandbookScreen({
                 {imgSrc ? (
                   <Image source={imgSrc} style={styles.tileImg} resizeMode="contain" />
                 ) : cat === 'zbll' ? (
-                  <LastLayerPreview2D algorithm={item.algorithm} size={64} />
+                  <LastLayerPreview2D algorithm={item.algorithm} size={66} />
                 ) : (
                   <Text style={[styles.fallbackCode, { fontFamily: t.mono, color: t.ink }]}>
                     {item.code}
@@ -268,6 +454,11 @@ export function HandbookScreen({
               <Text style={[styles.tileCode, { fontFamily: t.mono, color: t.ink }]} numberOfLines={1}>
                 {item.code}
               </Text>
+              {zbllSub ? (
+                <Text style={[styles.tileSub, { fontFamily: t.mono, color: t.muted }]} numberOfLines={1}>
+                  {zbllSub}
+                </Text>
+              ) : null}
             </Pressable>
           );
         }}
@@ -294,16 +485,46 @@ export function HandbookScreen({
                     {cat.toUpperCase()} · {selected.code}
                   </Text>
                 </View>
-                <Pressable
-                  style={[styles.modalCloseBtn, { backgroundColor: t.bg }]}
-                  onPress={closeModal}
-                  accessibilityLabel="Đóng"
-                >
-                  <X size={16} color={t.ink} />
-                </Pressable>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Pressable
+                    disabled={selectedIndex <= 0}
+                    style={[
+                      styles.modalCloseBtn,
+                      { backgroundColor: t.bg, opacity: selectedIndex > 0 ? 1 : 0.35 },
+                    ]}
+                    onPress={() => handleStepSelected(-1)}
+                    accessibilityLabel="Trường hợp trước"
+                  >
+                    <ChevronLeft size={16} color={t.ink} />
+                  </Pressable>
+                  <Pressable
+                    disabled={selectedIndex < 0 || selectedIndex >= filtered.length - 1}
+                    style={[
+                      styles.modalCloseBtn,
+                      {
+                        backgroundColor: t.bg,
+                        opacity: selectedIndex >= 0 && selectedIndex < filtered.length - 1 ? 1 : 0.35,
+                      },
+                    ]}
+                    onPress={() => handleStepSelected(1)}
+                    accessibilityLabel="Trường hợp tiếp theo"
+                  >
+                    <ChevronRight size={16} color={t.ink} />
+                  </Pressable>
+                  <Pressable
+                    style={[styles.modalCloseBtn, { backgroundColor: t.bg }]}
+                    onPress={closeModal}
+                    accessibilityLabel="Đóng"
+                  >
+                    <X size={16} color={t.ink} />
+                  </Pressable>
+                </View>
               </View>
 
-              <Text style={[styles.modalGroup, { color: t.muted }]}>{selected.groupTitle}</Text>
+              <Text style={[styles.modalGroup, { color: t.muted }]}>
+                {selected.groupTitle}
+                {cat === 'zbll' && selected.label !== selected.code ? ` · ${selected.label}` : ''}
+              </Text>
 
               {!practiceMode ? (
                 <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 460 }}>
@@ -407,13 +628,18 @@ export function HandbookScreen({
                         styles.modalActionBtn,
                         {
                           flex: 1,
-                          backgroundColor: learnedIds.has(selected.id) ? t.green : t.blue,
+                          backgroundColor: learnedIds.has(selected.id) ? t.green : t.ink,
                         },
                       ]}
                       onPress={() => onToggleLearned(selected.id, cat)}
                     >
-                      <Check size={15} color="#ffffff" />
-                      <Text style={styles.modalActionText}>
+                      <Check size={15} color={learnedIds.has(selected.id) ? '#ffffff' : t.bg} />
+                      <Text
+                        style={[
+                          styles.modalActionText,
+                          { color: learnedIds.has(selected.id) ? '#ffffff' : t.bg },
+                        ]}
+                      >
                         {learnedIds.has(selected.id) ? 'Đã thuộc' : 'Thuộc rồi'}
                       </Text>
                     </Pressable>
@@ -453,7 +679,7 @@ export function HandbookScreen({
                           : '0.00'}
                     </Text>
                     <Text style={{ fontSize: 11.5, color: t.muted, marginTop: 6, fontWeight: '600' }}>
-                      Nhấn giữ 0.3s → thả để luyện case {selected.code}
+                      Nhấn giữ 0.3s → thả để luyện trường hợp {selected.code}
                     </Text>
                   </Pressable>
 
@@ -515,9 +741,53 @@ const styles = StyleSheet.create({
   progressBadge: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
   progressText: { fontSize: 11.5, fontWeight: '800' },
   segWrap: { paddingHorizontal: 14, marginBottom: 8 },
+  progressTrack: {
+    height: 4,
+    borderRadius: 999,
+    overflow: 'hidden',
+    marginBottom: 8,
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 999,
+  },
   seg: { flexDirection: 'row', borderRadius: 12, padding: 3 },
   segBtn: { flex: 1, paddingVertical: 7, borderRadius: 9, alignItems: 'center' },
-  segText: { fontSize: 12, fontWeight: '700' },
+  segText: { fontSize: 11.5, fontWeight: '700' },
+  filterPill: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  filterPillText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  searchRow: {
+    paddingHorizontal: 14,
+    marginBottom: 8,
+  },
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    marginBottom: 10,
+  },
+  statusChip: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  emptyBox: {
+    borderWidth: 1,
+    borderRadius: 18,
+    padding: 20,
+    alignItems: 'center',
+    marginTop: 8,
+  },
   searchWrap: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -558,6 +828,7 @@ const styles = StyleSheet.create({
   tileImg: { width: 74, height: 74 },
   fallbackCode: { fontSize: 14, fontWeight: '800' },
   tileCode: { fontSize: 12.5, fontWeight: '800' },
+  tileSub: { fontSize: 9.5, fontWeight: '600', marginTop: 1 },
   codePill: { borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4 },
   codePillText: { fontSize: 12.5, fontWeight: '800' },
   modalBackdrop: {

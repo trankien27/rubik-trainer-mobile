@@ -1,3 +1,9 @@
+## v1.3.1
+- Đồng bộ giao diện Solo 1v1 mới theo phong cách phẳng tối giản: chọn thể thức kèm mô tả (FT5 / BO5 / WCA Ao5), phòng chờ Custom Lobby chọn Bên Xanh / Bên Đỏ, đổi bên cho chủ phòng, khu vực Khán giả, nút chia sẻ mã phòng, lịch sử từng ván và dải sticker/emoji nhanh ngay trong chat.
+- Nâng cấp toàn bộ 472 công thức ZBLL với lối vào trực tiếp trong Trung tâm Luyện tập, sơ đồ tầng cuối 2D sắc nét, bộ lọc nhanh theo 7 nhóm OCLL (T, U, L, H, Pi, S, AS), bộ lọc Chưa thuộc / Đã thuộc và nút lướt Trước / Tiếp ngay trong modal chi tiết.
+- Tích hợp kết nối thời gian thực toàn ứng dụng: banner mời đấu Solo 1v1 hiển thị ở mọi màn hình, xác nhận Sẵn sàng trước trận và tự động gửi lại kết quả khi mạng chập chờn.
+- Đồng bộ thêm các công cụ luyện tập từ bản Web: Combo OLL + PLL, CFOP Lab, Phân tích người chơi và tìm kiếm bạn bè theo tên hiển thị có/không dấu.
+
 ## v1.3.0
 - Thêm tab "Khác" gom các tính năng phụ trợ riêng biệt (OLL + PLL Daily, Quản lý lượt giải, Đo 4 pha CFOP, Đồng bộ & Cập nhật).
 - Thêm tính năng OLL + PLL Daily: mỗi ngày random 1 cặp OLL + PLL chưa thuộc kèm Setup Scramble chuẩn, bấm giờ luyện tập và tự động đổi sang case chưa thuộc khác khi đánh dấu Đã thuộc (chuyển sang chế độ random kiểm tra khi đã thuộc hết).

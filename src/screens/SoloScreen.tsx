@@ -5,13 +5,17 @@ import {
   Modal,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
 import {
+  ArrowLeftRight,
   Check,
+  Crown,
+  Eye,
   LogOut,
   MessageCircle,
   RefreshCw,
@@ -19,6 +23,7 @@ import {
   RotateCw,
   Search,
   Send,
+  Share2,
   Swords,
   UserPlus,
   Users,
@@ -54,6 +59,18 @@ const STICKER_PACK = [
 ] as const;
 
 const EMOJI_ROW = ['😀', '😂', '😎', '🤯', '😱', '💀', '🔥', '⚡', '🏆', '👏', '🤝', '💪'] as const;
+
+const FORMAT_OPTIONS = [
+  { id: 'FIRST_TO_5' as const, label: 'FT5', sub: 'Chạm 5 điểm' },
+  { id: 'BO5' as const, label: 'BO5', sub: 'Thắng 3/5 ván' },
+  { id: 'AO5' as const, label: 'WCA Ao5', sub: 'TB 5 ván' },
+] as const;
+
+function formatSoloRoundTime(ms: number | null, penalty: SolvePenalty): string {
+  if (penalty === 'DNF') return 'DNF';
+  if (ms === null) return '—';
+  return penalty === 'PLUS2' ? `${formatMs(ms)}+` : formatMs(ms);
+}
 
 interface SoloScreenProps {
   currentUserId: string | null;
@@ -506,6 +523,15 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
     setScramble(generateScramble3x3());
   };
 
+  const handleShareRoomCode = async () => {
+    if (!room) return;
+    try {
+      await Share.share({
+        message: `Vào phòng đấu RubikTrainer Solo 1v1 của mình nhé! Mã phòng: ${room.roomCode}`,
+      });
+    } catch {}
+  };
+
   const readyUserIds = room?.readyUserIds ?? [];
   const myReady = Boolean(
     currentUserId && readyUserIds.some((id) => id.toLowerCase() === currentUserId.toLowerCase())
@@ -534,21 +560,21 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
       {/* Header */}
       <View style={styles.topBar}>
         <Text style={[styles.title, { color: t.ink }]}>Solo 1v1</Text>
-        <View style={[styles.seg, { backgroundColor: t.segmentBg }]}>
+        <View style={[styles.seg, { backgroundColor: t.segmentBg, borderWidth: 1, borderColor: t.border }]}>
           <Pressable
-            style={[styles.segBtn, mode === 'local' && { backgroundColor: t.surface }]}
+            style={[styles.segBtn, mode === 'local' && [styles.segBtnActive, { backgroundColor: t.surface }]]}
             onPress={() => setMode('local')}
           >
             <Text style={[styles.segText, { color: mode === 'local' ? t.ink : t.muted }]}>
-              Local (1 máy)
+              Cùng 1 máy
             </Text>
           </Pressable>
           <Pressable
-            style={[styles.segBtn, mode === 'online' && { backgroundColor: t.surface }]}
+            style={[styles.segBtn, mode === 'online' && [styles.segBtnActive, { backgroundColor: t.surface }]]}
             onPress={() => setMode('online')}
           >
             <Text style={[styles.segText, { color: mode === 'online' ? t.ink : t.muted }]}>
-              Online 1v1
+              Solo Online
             </Text>
           </Pressable>
         </View>
@@ -556,13 +582,13 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
 
       {/* Connection Health & Opponent Disconnect Banners */}
       {mode === 'online' && currentUserId && connectionState !== 'connected' && (
-        <View style={[styles.inviteBanner, { backgroundColor: t.orangeSoft, borderColor: t.orange }]}>
+        <View style={[styles.inviteBanner, { backgroundColor: t.orangeSoft, borderColor: t.orangeBorder }]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
             <WifiOff size={15} color={t.orange} />
             <Text style={{ fontSize: 11.5, fontWeight: '800', color: t.ink }}>
               {connectionState === 'reconnecting'
-                ? 'Đang kết nối lại Realtime...'
-                : 'Mất kết nối Realtime.'}
+                ? 'Đang kết nối lại máy chủ...'
+                : 'Mất kết nối máy chủ.'}
             </Text>
           </View>
           {connectionState === 'disconnected' && (
@@ -674,25 +700,36 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
         <View style={styles.roomActiveWrap}>
           {/* Room Header */}
           <View style={[styles.roomBar, { backgroundColor: t.surface, borderColor: t.border }]}>
-            <View>
-              <Text style={{ fontSize: 10, fontWeight: '800', color: t.muted }}>
-                {(room.matchNumber ?? 1) > 1 ? `TRẬN #${room.matchNumber} · ` : ''}
-                {room.format} · VÁN #{room.currentRound}
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 10.5, fontWeight: '700', color: t.muted }}>
+                {(room.matchNumber ?? 1) > 1 ? `Trận #${room.matchNumber} · ` : ''}
+                {room.format === 'FIRST_TO_5' ? 'FT5' : room.format} · Ván #{room.currentRound}
+                {lobbySpectators.length > 0 ? ` · ${lobbySpectators.length} khán giả` : ''}
               </Text>
-              <Text style={{ fontFamily: t.mono, fontSize: 18, fontWeight: '900', color: t.blue }}>
-                {room.roomCode}
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 1 }}>
+                <Text style={{ fontFamily: t.mono, fontSize: 18, fontWeight: '900', color: t.ink, letterSpacing: 1 }}>
+                  {room.roomCode}
+                </Text>
+                <Pressable
+                  style={[styles.iconChipBtn, { backgroundColor: t.surfaceMuted, borderColor: t.border }]}
+                  onPress={() => void handleShareRoomCode()}
+                  accessibilityLabel="Chia sẻ mã phòng"
+                >
+                  <Share2 size={12} color={t.ink} />
+                  <Text style={{ fontSize: 10.5, fontWeight: '800', color: t.ink }}>Mời</Text>
+                </Pressable>
+              </View>
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Pressable
-                style={[styles.chatBtn, { backgroundColor: t.blueSoft }]}
+                style={[styles.chatBtn, { backgroundColor: t.surfaceMuted, borderWidth: 1, borderColor: t.border }]}
                 onPress={() => {
                   setChatOpen(true);
                   setUnreadChat(0);
                 }}
               >
-                <MessageCircle size={15} color={t.blue} />
-                <Text style={{ fontSize: 12, fontWeight: '800', color: t.blue }}>Chat</Text>
+                <MessageCircle size={15} color={t.ink} />
+                <Text style={{ fontSize: 12, fontWeight: '800', color: t.ink }}>Chat</Text>
                 {unreadChat > 0 && (
                   <View style={[styles.badgeDot, { backgroundColor: t.red }]}>
                     <Text style={{ fontSize: 10, fontWeight: '900', color: '#fff' }}>{unreadChat}</Text>
@@ -700,8 +737,9 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                 )}
               </Pressable>
               <Pressable
-                style={[styles.leaveBtn, { backgroundColor: t.redSoft }]}
+                style={[styles.leaveBtn, { backgroundColor: t.redSoft, borderWidth: 1, borderColor: t.redBorder }]}
                 onPress={() => void handleLeaveRoom()}
+                accessibilityLabel="Rời phòng"
               >
                 <LogOut size={15} color={t.red} />
               </Pressable>
@@ -715,40 +753,65 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
             </View>
           )}
 
-          {/* Players Scoreboard */}
-          <View style={styles.vsRow}>
-            <View style={[styles.vsCard, { backgroundColor: t.surface, borderColor: t.blue }]}>
-              <Text style={[styles.vsName, { color: t.ink }]} numberOfLines={1}>
-                {meInRoom?.displayName || room.player1?.displayName || 'Bên Xanh (P1)'}
-              </Text>
-              <Text style={[styles.vsScore, { fontFamily: t.mono, color: t.blue }]}>
-                {meInRoom?.score ?? room.player1?.score ?? 0}
-              </Text>
-              <Text style={{ fontSize: 10.5, fontWeight: '700', color: t.muted }}>
-                {meInRoom?.submittedCurrentRound ? 'Đã xong ✓' : meInRoom?.status || 'READY'}
-              </Text>
-            </View>
+          {/* Players Scoreboard (hidden in WAITING since Custom Lobby already displays both sides) */}
+          {room.status !== 'WAITING' && (
+            <View style={styles.vsRow}>
+              <View style={[styles.vsCard, { backgroundColor: t.surface, borderColor: t.borderStrong }]}>
+                <Text style={[styles.vsName, { color: t.ink }]} numberOfLines={1}>
+                  {meInRoom?.displayName || room.player1?.displayName || 'Bên Xanh (P1)'}
+                </Text>
+                <Text style={[styles.vsScore, { fontFamily: t.mono, color: t.ink }]}>
+                  {meInRoom?.score ?? room.player1?.score ?? 0}
+                </Text>
+                <Text style={{ fontSize: 10.5, fontWeight: '700', color: meInRoom?.submittedCurrentRound ? t.green : t.muted }}>
+                  {meInRoom?.submittedCurrentRound ? 'Đã xong ✓' : meInRoom?.status || 'READY'}
+                </Text>
+              </View>
 
-            <Text style={{ fontFamily: t.mono, fontWeight: '900', fontSize: 16, color: t.muted }}>
-              VS
-            </Text>
+              <Text style={{ fontFamily: t.mono, fontWeight: '900', fontSize: 13, color: t.muted }}>
+                VS
+              </Text>
 
-            <View style={[styles.vsCard, { backgroundColor: t.surface, borderColor: t.border }]}>
-              <Text style={[styles.vsName, { color: t.ink }]} numberOfLines={1}>
-                {opponentInRoom ? opponentInRoom.displayName : 'Đang chờ...'}
-              </Text>
-              <Text style={[styles.vsScore, { fontFamily: t.mono, color: t.ink }]}>
-                {opponentInRoom ? opponentInRoom.score : '—'}
-              </Text>
-              <Text style={{ fontSize: 10.5, fontWeight: '700', color: t.muted }}>
-                {opponentInRoom
-                  ? opponentInRoom.submittedCurrentRound
-                    ? 'Đã xong ✓'
-                    : opponentInRoom.status
-                  : 'Chia sẻ mã phòng'}
-              </Text>
+              <View style={[styles.vsCard, { backgroundColor: t.surface, borderColor: t.border }]}>
+                <Text style={[styles.vsName, { color: t.ink }]} numberOfLines={1}>
+                  {opponentInRoom ? opponentInRoom.displayName : 'Đang chờ...'}
+                </Text>
+                <Text style={[styles.vsScore, { fontFamily: t.mono, color: t.ink }]}>
+                  {opponentInRoom ? opponentInRoom.score : '—'}
+                </Text>
+                <Text style={{ fontSize: 10.5, fontWeight: '700', color: opponentInRoom?.submittedCurrentRound ? t.green : t.muted }}>
+                  {opponentInRoom
+                    ? opponentInRoom.submittedCurrentRound
+                      ? 'Đã xong ✓'
+                      : opponentInRoom.status
+                    : 'Chia sẻ mã phòng'}
+                </Text>
+              </View>
             </View>
-          </View>
+          )}
+
+          {/* Round History Strip (IN_PROGRESS / FINISHED) */}
+          {room.status !== 'WAITING' && room.rounds && room.rounds.length > 0 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxHeight: 36 }}>
+              <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+                {room.rounds.map((r) => (
+                  <View
+                    key={r.roundNumber}
+                    style={[styles.roundChip, { backgroundColor: t.surface, borderColor: t.border }]}
+                  >
+                    <Text style={{ fontSize: 10, fontWeight: '800', color: t.muted }}>V{r.roundNumber}</Text>
+                    <Text style={{ fontFamily: t.mono, fontSize: 11, fontWeight: '800', color: t.ink }}>
+                      {formatSoloRoundTime(r.p1EffectiveMs, r.p1Penalty)}
+                    </Text>
+                    <Text style={{ fontSize: 10, color: t.muted }}>·</Text>
+                    <Text style={{ fontFamily: t.mono, fontSize: 11, fontWeight: '800', color: t.ink }}>
+                      {formatSoloRoundTime(r.p2EffectiveMs, r.p2Penalty)}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            </ScrollView>
+          )}
 
           {/* Waiting room quick online friend invite */}
           {room.status === 'WAITING' && onlineAvailableFriends.length > 0 && (
@@ -805,29 +868,45 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
               contentContainerStyle={{ gap: 10, paddingBottom: 12 }}
               showsVerticalScrollIndicator={false}
             >
-              <View style={[styles.onlineCard, { backgroundColor: t.surface, borderColor: t.border, gap: 10 }]}>
+              <View style={[styles.onlineCard, { backgroundColor: t.surface, borderColor: t.border, gap: 12 }]}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-                  <Text style={{ fontSize: 14, fontWeight: '900', color: t.ink }}>
-                    Đội hình thi đấu (1v1)
-                  </Text>
+                  <View>
+                    <Text style={{ fontSize: 14.5, fontWeight: '900', color: t.ink }}>
+                      Đội hình thi đấu 1v1
+                    </Text>
+                    <Text style={{ fontSize: 11, color: t.muted, marginTop: 1 }}>
+                      Chọn bên hoặc xuống Khán giả trước khi bắt đầu
+                    </Text>
+                  </View>
                   {isHost && (
                     <Pressable
-                      style={[styles.pillBtn, { backgroundColor: t.segmentBg }]}
+                      style={[styles.pillBtn, { backgroundColor: t.surfaceMuted, borderWidth: 1, borderColor: t.border }]}
                       onPress={() => void handleSwapSides()}
                     >
-                      <Text style={{ fontSize: 11.5, fontWeight: '800', color: t.ink }}>⇄ Đổi bên</Text>
+                      <ArrowLeftRight size={12} color={t.ink} />
+                      <Text style={{ fontSize: 11.5, fontWeight: '800', color: t.ink }}>Đổi bên</Text>
                     </Pressable>
                   )}
                 </View>
 
                 <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
                   {([
-                    { key: 'p1' as const, label: 'Bên Xanh · P1', player: room.player1, accent: '#0071e3' },
-                    { key: 'p2' as const, label: 'Bên Đỏ · P2', player: room.player2, accent: '#ef4444' },
+                    { key: 'p1' as const, label: 'Bên Xanh · P1', player: room.player1, dot: '#2563eb' },
+                    { key: 'p2' as const, label: 'Bên Đỏ · P2', player: room.player2, dot: '#e11d48' },
                   ]).map((side) => {
                     const sideReady = Boolean(
                       side.player &&
                         readyUserIds.some((id) => id.toLowerCase() === side.player!.userId.toLowerCase())
+                    );
+                    const sideIsHost = Boolean(
+                      side.player &&
+                        ((room.hostUserId && side.player.userId.toLowerCase() === room.hostUserId.toLowerCase()) ||
+                          (!room.hostUserId && side.key === 'p1'))
+                    );
+                    const isMeHere = Boolean(
+                      side.player &&
+                        currentUserId &&
+                        side.player.userId.toLowerCase() === currentUserId.toLowerCase()
                     );
                     if (!side.player) {
                       return (
@@ -837,17 +916,20 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                             styles.vsCard,
                             {
                               backgroundColor: t.bg,
-                              borderColor: side.accent,
+                              borderColor: t.borderStrong,
                               borderStyle: 'dashed',
-                              paddingVertical: 14,
+                              paddingVertical: 16,
                             },
                           ]}
                           onPress={() => void handleSwitchSlot(side.key)}
                         >
-                          <Text style={{ fontSize: 10.5, fontWeight: '800', color: side.accent }}>
-                            {side.label}
-                          </Text>
-                          <Text style={{ fontSize: 12, fontWeight: '800', color: t.ink, marginTop: 4 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                            <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: side.dot }} />
+                            <Text style={{ fontSize: 10.5, fontWeight: '800', color: t.muted }}>
+                              {side.label}
+                            </Text>
+                          </View>
+                          <Text style={{ fontSize: 12.5, fontWeight: '800', color: t.ink, marginTop: 6 }}>
                             + Nhấn để vào
                           </Text>
                         </Pressable>
@@ -860,36 +942,54 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                           styles.vsCard,
                           {
                             backgroundColor: sideReady ? t.greenSoft : t.bg,
-                            borderColor: sideReady ? t.green : side.accent,
+                            borderColor: sideReady ? t.greenBorder : isMeHere ? t.ink : t.border,
+                            paddingVertical: 12,
                           },
                         ]}
                       >
-                        <Text style={{ fontSize: 10.5, fontWeight: '800', color: side.accent }}>
-                          {side.label}
-                        </Text>
-                        <Text style={{ fontSize: 13, fontWeight: '900', color: t.ink, marginTop: 3 }} numberOfLines={1}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                          <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: side.dot }} />
+                          <Text style={{ fontSize: 10.5, fontWeight: '800', color: t.muted }}>
+                            {side.label}
+                          </Text>
+                          {sideIsHost && <Crown size={11} color={t.orange} />}
+                        </View>
+                        <Text style={{ fontSize: 13.5, fontWeight: '900', color: t.ink, marginTop: 4 }} numberOfLines={1}>
                           {side.player.displayName}
                         </Text>
-                        <Text style={{ fontSize: 11, fontWeight: '800', color: sideReady ? t.green : t.muted, marginTop: 2 }}>
-                          {sideReady ? '✓ Sẵn sàng' : '○ Đang chờ'}
-                        </Text>
+                        <View
+                          style={[
+                            styles.statusPill,
+                            {
+                              backgroundColor: sideReady ? t.green : t.surfaceMuted,
+                              marginTop: 6,
+                            },
+                          ]}
+                        >
+                          <Text style={{ fontSize: 10.5, fontWeight: '800', color: sideReady ? '#fff' : t.muted }}>
+                            {sideReady ? '✓ Sẵn sàng' : 'Đang chờ'}
+                          </Text>
+                        </View>
                       </View>
                     );
                   })}
                 </View>
 
                 {/* Spectator Bench */}
-                <View style={{ width: '100%', paddingTop: 6, borderTopWidth: 1, borderTopColor: t.border, gap: 6 }}>
+                <View style={{ width: '100%', paddingTop: 10, borderTopWidth: 1, borderTopColor: t.border, gap: 6 }}>
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Text style={{ fontSize: 12, fontWeight: '800', color: t.ink }}>
-                      Khán giả ({lobbySpectators.length})
-                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                      <Eye size={13} color={t.muted} />
+                      <Text style={{ fontSize: 12, fontWeight: '800', color: t.ink }}>
+                        Khán giả ({lobbySpectators.length})
+                      </Text>
+                    </View>
                     {meInRoom && (
                       <Pressable
-                        style={[styles.pillBtn, { backgroundColor: t.segmentBg }]}
+                        style={[styles.pillBtn, { backgroundColor: t.surfaceMuted, borderWidth: 1, borderColor: t.border }]}
                         onPress={() => void handleSwitchSlot('spectator')}
                       >
-                        <Text style={{ fontSize: 11, fontWeight: '800', color: t.ink }}>↓ Xuống Khán giả</Text>
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: t.ink }}>Xuống Khán giả</Text>
                       </Pressable>
                     )}
                   </View>
@@ -910,12 +1010,17 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                 </View>
 
                 {/* Ready & Host Start Buttons */}
-                <View style={{ width: '100%', gap: 8, marginTop: 4 }}>
+                <View style={{ width: '100%', gap: 8, marginTop: 2 }}>
                   {meInRoom ? (
                     <Pressable
                       style={[
                         styles.primaryBtn,
-                        { backgroundColor: myReady ? t.green : t.segmentBg, marginBottom: 0 },
+                        {
+                          backgroundColor: myReady ? t.green : t.surfaceMuted,
+                          borderWidth: 1,
+                          borderColor: myReady ? t.green : t.borderStrong,
+                          marginBottom: 0,
+                        },
                       ]}
                       onPress={() => void handleSetReady(!myReady)}
                     >
@@ -925,7 +1030,7 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                     </Pressable>
                   ) : (
                     <Text style={{ fontSize: 12, fontWeight: '700', color: t.muted, textAlign: 'center' }}>
-                      Bạn đang ở khu vực Khán giả (sẽ tự động xem live khi trận bắt đầu)
+                      Bạn đang ở khu vực Khán giả — trận đấu sẽ tự hiển thị khi bắt đầu
                     </Text>
                   )}
 
@@ -940,7 +1045,7 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                       style={[
                         styles.primaryBtn,
                         {
-                          backgroundColor: '#ef4444',
+                          backgroundColor: t.ink,
                           marginBottom: 0,
                           opacity:
                             room.player1 &&
@@ -948,12 +1053,12 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                             readyUserIds.some((id) => id.toLowerCase() === room.player1!.userId.toLowerCase()) &&
                             readyUserIds.some((id) => id.toLowerCase() === room.player2!.userId.toLowerCase())
                               ? 1
-                              : 0.45,
+                              : 0.4,
                         },
                       ]}
                       onPress={() => void handleStartMatch()}
                     >
-                      <Text style={[styles.primaryBtnText, { color: '#fff' }]}>Bắt đầu trận đấu</Text>
+                      <Text style={[styles.primaryBtnText, { color: t.bg }]}>Bắt đầu trận đấu</Text>
                     </Pressable>
                   )}
                 </View>
@@ -1097,63 +1202,91 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
       ) : (
         <ScrollView contentContainerStyle={styles.lobbyScroll} showsVerticalScrollIndicator={false}>
           {/* Create / Join Card */}
-          <View style={[styles.onlineCard, { backgroundColor: t.surface, borderColor: t.border }]}>
-            <Swords size={26} color={t.blue} />
-            <Text style={[styles.onlineTitle, { color: t.ink }]}>Phòng đấu Online 1v1</Text>
-            <Text style={[styles.onlineSub, { color: t.muted }]}>
-              Đấu trực tiếp giữa điện thoại và Web — hỗ trợ Chat, Icon, Đấu lại và Mời bạn Online!
-            </Text>
+          <View style={[styles.onlineCard, { backgroundColor: t.surface, borderColor: t.border, alignItems: 'stretch' }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 }}>
+              <View style={[styles.heroIconBox, { backgroundColor: t.surfaceMuted, borderColor: t.border }]}>
+                <Swords size={20} color={t.ink} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.onlineTitle, { color: t.ink, marginTop: 0 }]}>Đấu trường Solo 1v1</Text>
+                <Text style={{ fontSize: 12, color: t.muted, marginTop: 2 }}>
+                  Chọn bên &amp; Khán giả · Chung Scramble · Chat trực tiếp
+                </Text>
+              </View>
+            </View>
 
-            <View style={[styles.seg, { backgroundColor: t.segmentBg, width: '100%', marginBottom: 12 }]}>
-              {(['FIRST_TO_5', 'BO5', 'AO5'] as const).map((f) => (
-                <Pressable
-                  key={f}
-                  style={[
-                    styles.segBtn,
-                    { flex: 1, alignItems: 'center' },
-                    format === f && { backgroundColor: t.surface },
-                  ]}
-                  onPress={() => setFormat(f)}
-                >
-                  <Text style={[styles.segText, { color: format === f ? t.ink : t.muted }]}>
-                    {f === 'FIRST_TO_5' ? 'FT5' : f === 'BO5' ? 'BO5' : 'WCA Ao5'}
-                  </Text>
-                </Pressable>
-              ))}
+            <Text style={[styles.fieldKicker, { color: t.muted }]}>CHỌN THỂ THỨC THI ĐẤU</Text>
+            <View style={{ flexDirection: 'row', gap: 8, marginBottom: 14 }}>
+              {FORMAT_OPTIONS.map((opt) => {
+                const active = format === opt.id;
+                return (
+                  <Pressable
+                    key={opt.id}
+                    style={[
+                      styles.formatCard,
+                      {
+                        backgroundColor: active ? t.surface : t.bg,
+                        borderColor: active ? t.ink : t.border,
+                        borderWidth: active ? 1.5 : 1,
+                      },
+                    ]}
+                    onPress={() => setFormat(opt.id)}
+                  >
+                    <Text style={{ fontSize: 12.5, fontWeight: '900', color: active ? t.ink : t.muted }}>
+                      {opt.label}
+                    </Text>
+                    <Text style={{ fontSize: 10.5, fontWeight: '600', color: t.muted, marginTop: 2 }} numberOfLines={1}>
+                      {opt.sub}
+                    </Text>
+                  </Pressable>
+                );
+              })}
             </View>
 
             <Pressable
-              style={[styles.primaryBtn, { backgroundColor: t.blue }]}
+              style={[styles.primaryBtn, { backgroundColor: t.ink, marginBottom: 14 }]}
               onPress={() => void handleCreateRoom()}
               disabled={connecting}
             >
               {connecting ? (
-                <ActivityIndicator size="small" color="#fff" />
+                <ActivityIndicator size="small" color={t.bg} />
               ) : (
-                <Text style={[styles.primaryBtnText, { color: t.mode === 'dark' ? '#000' : '#fff' }]}>
-                  Tạo phòng mới ({format === 'FIRST_TO_5' ? 'FT5' : format})
+                <Text style={[styles.primaryBtnText, { color: t.bg }]}>
+                  Tạo phòng &amp; Lấy mã mời
                 </Text>
               )}
             </Pressable>
+
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+              <View style={{ flex: 1, height: 1, backgroundColor: t.border }} />
+              <Text style={{ fontSize: 11, fontWeight: '600', color: t.muted }}>
+                hoặc vào bằng mã phòng 6 ký tự
+              </Text>
+              <View style={{ flex: 1, height: 1, backgroundColor: t.border }} />
+            </View>
 
             <View style={styles.joinRow}>
               <TextInput
                 style={[
                   styles.input,
-                  { backgroundColor: t.bg, borderColor: t.borderStrong, color: t.ink, fontFamily: t.mono },
+                  { backgroundColor: t.bg, borderColor: t.borderStrong, color: t.ink, fontFamily: t.mono, letterSpacing: 1.5 },
                 ]}
-                placeholder="Nhập mã phòng (VD: AB12CD)"
+                placeholder="Nhập mã (VD: AB12CD)"
                 placeholderTextColor={t.muted}
                 autoCapitalize="characters"
+                maxLength={8}
                 value={roomInput}
                 onChangeText={setRoomInput}
               />
               <Pressable
-                style={[styles.joinBtn, { backgroundColor: t.ink }]}
+                style={[
+                  styles.joinBtn,
+                  { backgroundColor: t.ink, opacity: roomInput.trim() ? 1 : 0.45 },
+                ]}
                 onPress={() => void handleJoinRoom()}
-                disabled={connecting}
+                disabled={connecting || !roomInput.trim()}
               >
-                <Text style={[styles.joinBtnText, { color: t.bg }]}>Vào</Text>
+                <Text style={[styles.joinBtnText, { color: t.bg }]}>Vào phòng</Text>
               </Pressable>
             </View>
           </View>
@@ -1163,7 +1296,7 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
             <View style={[styles.friendsCard, { backgroundColor: t.surface, borderColor: t.border }]}>
               <View style={styles.friendsHeader}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Users size={16} color={t.blue} />
+                  <Users size={16} color={t.ink} />
                   <Text style={{ fontSize: 14, fontWeight: '900', color: t.ink }}>
                     Bạn bè ({friendsOverview.friends.filter((f) => f.isOnline).length} online)
                   </Text>
@@ -1234,14 +1367,14 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                               onPress={() => void handleInviteFriend(f)}
                               style={[
                                 styles.pillBtn,
-                                { backgroundColor: invited ? t.greenSoft : t.blue },
+                                { backgroundColor: invited ? t.greenSoft : t.ink },
                               ]}
                             >
                               <Text
                                 style={{
                                   fontSize: 11.5,
                                   fontWeight: '800',
-                                  color: invited ? t.green : t.mode === 'dark' ? '#000' : '#fff',
+                                  color: invited ? t.green : t.bg,
                                 }}
                               >
                                 {invited ? 'Đã mời ✓' : 'Mời đấu'}
@@ -1325,10 +1458,10 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                         <Text style={{ fontSize: 11, fontWeight: '700', color: t.muted }}>Đã gửi</Text>
                       ) : (
                         <Pressable
-                          style={[styles.pillBtn, { backgroundColor: t.blue }]}
+                          style={[styles.pillBtn, { backgroundColor: t.ink }]}
                           onPress={() => void handleAddFriendById(u.userId)}
                         >
-                          <Text style={{ fontSize: 11, fontWeight: '800', color: t.mode === 'dark' ? '#000' : '#fff' }}>
+                          <Text style={{ fontSize: 11, fontWeight: '800', color: t.bg }}>
                             Kết bạn
                           </Text>
                         </Pressable>
@@ -1386,7 +1519,7 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                               m.kind === 'sticker'
                                 ? t.orangeSoft
                                 : isMe
-                                  ? t.blue
+                                  ? t.ink
                                   : t.segmentBg,
                           },
                         ]}
@@ -1399,9 +1532,7 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                               m.kind === 'sticker'
                                 ? t.ink
                                 : isMe
-                                  ? t.mode === 'dark'
-                                    ? '#000'
-                                    : '#fff'
+                                  ? t.bg
                                   : t.ink,
                           }}
                         >
@@ -1414,43 +1545,51 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
               )}
             </ScrollView>
 
-            {/* Sticker / Emoji Tray */}
-            {showStickers && (
-              <View style={[styles.stickerTray, { backgroundColor: t.bg, borderColor: t.border }]}>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {/* Inline Quick Sticker & Emoji Strip (always reachable, matching web) */}
+            <View style={{ gap: 6 }}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
                   {STICKER_PACK.map((st) => (
                     <Pressable
                       key={st}
-                      style={[styles.stickerChip, { backgroundColor: t.surface, borderColor: t.border }]}
-                      onPress={() => {
-                        void handleSendChat(st, 'sticker');
-                        setShowStickers(false);
-                      }}
+                      style={[styles.stickerChip, { backgroundColor: t.bg, borderColor: t.border }]}
+                      onPress={() => void handleSendChat(st, 'sticker')}
                     >
                       <Text style={{ fontSize: 11.5, fontWeight: '800', color: t.ink }}>{st}</Text>
                     </Pressable>
                   ))}
                 </View>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
-                  {EMOJI_ROW.map((em) => (
-                    <Pressable
-                      key={em}
-                      style={[styles.emojiBtn, { backgroundColor: t.surface, borderColor: t.border }]}
-                      onPress={() => setChatText((prev) => `${prev}${em}`)}
-                    >
-                      <Text style={{ fontSize: 17 }}>{em}</Text>
-                    </Pressable>
-                  ))}
+              </ScrollView>
+              {showStickers && (
+                <View style={[styles.stickerTray, { backgroundColor: t.bg, borderColor: t.border }]}>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    {EMOJI_ROW.map((em) => (
+                      <Pressable
+                        key={em}
+                        style={[styles.emojiBtn, { backgroundColor: t.surface, borderColor: t.border }]}
+                        onPress={() => setChatText((prev) => `${prev}${em}`)}
+                      >
+                        <Text style={{ fontSize: 17 }}>{em}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
                 </View>
-              </View>
-            )}
+              )}
+            </View>
 
             <View style={styles.chatInputRow}>
               <Pressable
-                style={[styles.pillBtn, { backgroundColor: showStickers ? t.orangeSoft : t.segmentBg }]}
+                style={[
+                  styles.pillBtn,
+                  {
+                    backgroundColor: showStickers ? t.ink : t.surfaceMuted,
+                    borderWidth: 1,
+                    borderColor: showStickers ? t.ink : t.border,
+                  },
+                ]}
                 onPress={() => setShowStickers((v) => !v)}
               >
-                <Text style={{ fontSize: 13, fontWeight: '800', color: t.ink }}>😀 Icon</Text>
+                <Text style={{ fontSize: 13, fontWeight: '800', color: showStickers ? t.bg : t.ink }}>😀</Text>
               </Pressable>
               <TextInput
                 style={[styles.chatInput, { backgroundColor: t.bg, borderColor: t.border, color: t.ink }]}
@@ -1462,10 +1601,10 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                 onSubmitEditing={() => void handleSendChat(chatText, 'text')}
               />
               <Pressable
-                style={[styles.sendBtn, { backgroundColor: t.blue }]}
+                style={[styles.sendBtn, { backgroundColor: t.ink }]}
                 onPress={() => void handleSendChat(chatText, 'text')}
               >
-                <Send size={15} color={t.mode === 'dark' ? '#000' : '#fff'} />
+                <Send size={15} color={t.bg} />
               </Pressable>
             </View>
           </View>
@@ -1489,7 +1628,57 @@ const styles = StyleSheet.create({
   title: { fontSize: 18, fontWeight: '900' },
   seg: { flexDirection: 'row', borderRadius: 12, padding: 3 },
   segBtn: { paddingHorizontal: 11, paddingVertical: 6, borderRadius: 9 },
+  segBtnActive: {
+    shadowColor: '#000',
+    shadowOpacity: 0.06,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 1,
+  },
   segText: { fontSize: 11.5, fontWeight: '700' },
+  heroIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fieldKicker: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+    marginBottom: 8,
+  },
+  formatCard: {
+    flex: 1,
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+  },
+  iconChipBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  statusPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  roundChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
   inviteBanner: {
     marginHorizontal: 14,
     marginBottom: 8,
@@ -1541,7 +1730,7 @@ const styles = StyleSheet.create({
   primaryBtnText: { fontSize: 14, fontWeight: '800' },
   joinRow: { flexDirection: 'row', gap: 8, width: '100%' },
   input: { flex: 1, minHeight: 44, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, fontSize: 13 },
-  joinBtn: { minWidth: 68, minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  joinBtn: { paddingHorizontal: 16, minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   joinBtnText: { fontSize: 13.5, fontWeight: '800' },
   friendsCard: { borderWidth: 1, borderRadius: 20, padding: 14, gap: 10 },
   friendsHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 },

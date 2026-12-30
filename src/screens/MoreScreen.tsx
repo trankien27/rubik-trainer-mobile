@@ -29,7 +29,7 @@ import { DailyOllPllPanel } from '../components/DailyOllPllPanel';
 import { LlComboPanel } from '../components/LlComboPanel';
 import { PlayerAnalyticsPanel } from '../components/PlayerAnalyticsPanel';
 import { SolvesManagerPanel } from '../components/SolvesManagerPanel';
-import type { CfopCategoryKey } from '../data/cfopHandbook';
+import { CFOP_HANDBOOK, type CfopCategoryKey } from '../data/cfopHandbook';
 import { getCurrentAppVersion } from '../lib/appUpdater';
 import { ALL_OLL_CASES, ALL_PLL_CASES } from '../lib/dailyOllPll';
 import { getVietnamDateKey } from '../lib/offlineSync';
@@ -40,6 +40,7 @@ import type { SessionDto, SolveDto, SolvePenalty, UserDto } from '../types/api';
 type ToolView =
   | 'menu'
   | 'handbook'
+  | 'zbll'
   | 'daily_oll_pll'
   | 'll_combo'
   | 'cfop_splits'
@@ -68,7 +69,8 @@ interface MoreScreenProps {
 }
 
 const TOOL_TITLES: Record<Exclude<ToolView, 'menu'>, string> = {
-  handbook: 'Cẩm nang CFOP & ZBLL',
+  handbook: 'Cẩm nang CFOP',
+  zbll: 'Bộ công thức ZBLL',
   daily_oll_pll: 'OLL + PLL Daily',
   ll_combo: 'Combo OLL + PLL',
   cfop_splits: 'Đo 4 pha CFOP',
@@ -110,6 +112,15 @@ export function MoreScreen({
     () => ALL_PLL_CASES.filter((c) => !learnedIds.has(c.item.id)).length,
     [learnedIds]
   );
+  const zbllLearnedCount = useMemo(() => {
+    let count = 0;
+    for (const g of CFOP_HANDBOOK.zbll) {
+      for (const c of g.cases) {
+        if (learnedIds.has(c.id)) count++;
+      }
+    }
+    return count;
+  }, [learnedIds]);
 
   const handleManualUpdate = async () => {
     setCheckingUpdate(true);
@@ -137,13 +148,14 @@ export function MoreScreen({
           <View style={{ width: 72 }} />
         </View>
 
-        {tool === 'handbook' ? (
+        {tool === 'handbook' || tool === 'zbll' ? (
           <HandbookScreen
             isLoggedIn={Boolean(user)}
             inspectionEnabled={inspectionEnabled}
             hapticEnabled={hapticEnabled}
             hideHudRunning={hideHudRunning}
             learnedIds={learnedIds}
+            initialCategory={tool === 'zbll' ? 'zbll' : 'pll'}
             onToggleLearned={onToggleLearned}
           />
         ) : tool === 'daily_oll_pll' ? (
@@ -210,18 +222,41 @@ export function MoreScreen({
           style={[styles.featureCard, { backgroundColor: t.surface, borderColor: t.border }]}
           onPress={() => setTool('handbook')}
         >
-          <View style={[styles.featureIcon, { backgroundColor: t.blueSoft, borderColor: t.border }]}>
-            <BookOpen size={20} color={t.blue} />
+          <View style={[styles.featureIcon, { backgroundColor: t.surfaceMuted, borderColor: t.border }]}>
+            <BookOpen size={20} color={t.ink} />
           </View>
           <View style={{ flex: 1 }}>
             <View style={styles.featureTitleRow}>
-              <Text style={[styles.featureTitle, { color: t.ink }]}>Cẩm nang CFOP &amp; ZBLL</Text>
-              <View style={[styles.newBadge, { backgroundColor: t.orangeSoft }]}>
-                <Text style={[styles.newBadgeText, { color: t.orange }]}>+ZBLL</Text>
+              <Text style={[styles.featureTitle, { color: t.ink }]}>Cẩm nang CFOP</Text>
+              <View style={[styles.newBadge, { backgroundColor: t.surfaceMuted }]}>
+                <Text style={[styles.newBadgeText, { color: t.ink }]}>119</Text>
               </View>
             </View>
             <Text style={[styles.featureSub, { color: t.muted }]}>
-              41 F2L · 57 OLL · 21 PLL · 472 ZBLL đầy đủ (7 nhóm OCLL) kèm bấm giờ luyện từng trường hợp
+              41 F2L · 57 OLL · 21 PLL kèm hình ảnh, video fingertrick &amp; bấm giờ luyện từng trường hợp
+            </Text>
+          </View>
+          <ChevronRight size={18} color={t.muted} />
+        </Pressable>
+
+        <Pressable
+          style={[styles.featureCard, { backgroundColor: t.surface, borderColor: t.border }]}
+          onPress={() => setTool('zbll')}
+        >
+          <View style={[styles.featureIcon, { backgroundColor: t.surfaceMuted, borderColor: t.border }]}>
+            <Layers size={20} color={t.ink} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <View style={styles.featureTitleRow}>
+              <Text style={[styles.featureTitle, { color: t.ink }]}>Bộ công thức ZBLL</Text>
+              <View style={[styles.newBadge, { backgroundColor: t.greenSoft }]}>
+                <Text style={[styles.newBadgeText, { color: t.green }]}>
+                  {zbllLearnedCount}/472
+                </Text>
+              </View>
+            </View>
+            <Text style={[styles.featureSub, { color: t.muted }]}>
+              Đầy đủ 472 trường hợp theo 7 nhóm OCLL (T, U, L, H, Pi, S, AS) với sơ đồ tầng cuối 2D &amp; bộ lọc nhóm
             </Text>
           </View>
           <ChevronRight size={18} color={t.muted} />

@@ -1,21 +1,28 @@
 name: Build Android APK & iOS IPA Release
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.0.0)'
+        description: 'Release tag (e.g. v1.3.1)'
         required: true
-        default: 'v1.0.0'
+        default: 'v1.3.1'
+      platform:
+        description: 'Platform to build'
+        type: choice
+        required: true
+        default: 'ios'
+        options:
+          - ios
+          - both
+          - android
 
 permissions:
   contents: write
 
 jobs:
   build-android:
+    if: ${{ github.event.inputs.platform == 'both' || github.event.inputs.platform == 'android' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -65,6 +72,7 @@ jobs:
           retention-days: 7
 
   build-ios:
+    if: ${{ github.event.inputs.platform != 'android' }}
     runs-on: macos-latest
     steps:
       - name: Checkout repository
