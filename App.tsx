@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, StyleSheet, View } from 'react-native';
+import { Alert, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
@@ -7,6 +7,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { BottomDock, type TabKey } from './src/components/BottomDock';
 import { UpdateModals } from './src/components/UpdateModals';
+import { RealtimeProvider, useRealtime } from './src/contexts/RealtimeContext';
 import type { CfopCategoryKey } from './src/data/cfopHandbook';
 import { api, clearAuthTokens, ensureFreshAccessToken, initApiStorage } from './src/lib/api';
 import { EMPTY_STATS, recomputeSolves } from './src/lib/ao5Utils';
@@ -34,7 +35,7 @@ import { MoreScreen } from './src/screens/MoreScreen';
 import { ProfileSettingsScreen } from './src/screens/ProfileSettingsScreen';
 import { SoloScreen } from './src/screens/SoloScreen';
 import { TimerScreen } from './src/screens/TimerScreen';
-import { DARK_THEME, LIGHT_THEME, ThemeProvider, type AppThemeMode } from './src/theme/ThemeContext';
+import { DARK_THEME, LIGHT_THEME, ThemeProvider, useTheme, type AppThemeMode } from './src/theme/ThemeContext';
 import type {
   DailySolveItemDto,
   SessionDto,
@@ -43,6 +44,89 @@ import type {
   SolvePenalty,
   UserDto,
 } from './src/types/api';
+
+function GlobalInviteBar({ onAccept }: { onAccept: (code: string) => void }) {
+  const t = useTheme();
+  const { incomingInvite, declineInvite, requestAutoJoin } = useRealtime();
+  if (!incomingInvite) return null;
+  return (
+    <View
+      style={{
+        marginHorizontal: 14,
+        marginTop: 6,
+        marginBottom: 4,
+        borderWidth: 1.5,
+        borderColor: t.orange,
+        backgroundColor: t.orangeSoft,
+        borderRadius: 14,
+        padding: 10,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 8,
+      }}
+    >
+      <View style={{ flex: 1 }}>
+        <Text style={{ fontSize: 12, fontWeight: '900', color: t.ink }} numberOfLines={1}>
+          ⚔️ {incomingInvite.fromDisplayName} mời đấu Solo ({incomingInvite.format})
+        </Text>
+        <Text style={{ fontSize: 11, fontFamily: t.mono, color: t.muted }}>
+          Phòng #{incomingInvite.roomCode}
+        </Text>
+      </View>
+      <View style={{ flexDirection: 'row', gap: 6 }}>
+        <Pressable
+          style={{
+            backgroundColor: t.green,
+            paddingHorizontal: 10,
+            paddingVertical: 7,
+            borderRadius: 999,
+          }}
+          onPress={() => {
+            const code = incomingInvite.roomCode;
+            requestAutoJoin(code);
+            onAccept(code);
+          }}
+        >
+          <Text style={{ fontSize: 11, fontWeight: '900', color: '#fff' }}>Vào ngay</Text>
+        </Pressable>
+        <Pressable
+          style={{
+            backgroundColor: t.surface,
+            borderWidth: 1,
+            borderColor: t.border,
+            paddingHorizontal: 9,
+            paddingVertical: 7,
+            borderRadius: 999,
+          }}
+          onPress={() => void declineInvite()}
+        >
+          <Text style={{ fontSize: 11, fontWeight: '800', color: t.ink }}>✕</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function DockWithBadge({
+  activeTab,
+  dailyIncomplete,
+  onSelect,
+}: {
+  activeTab: TabKey;
+  dailyIncomplete: boolean;
+  onSelect: (tab: TabKey) => void;
+}) {
+  const { soloBadgeCount } = useRealtime();
+  return (
+    <BottomDock
+      activeTab={activeTab}
+      dailyIncomplete={dailyIncomplete}
+      soloBadgeCount={soloBadgeCount}
+      onSelect={onSelect}
+    />
+  );
+}
 
 const LEARNED_CFOP_KEY = 'rt_mobile_learned_cfop';
 const SETTINGS_KEY = 'rt_mobile_settings';
@@ -643,8 +727,16 @@ function AppShell() {
 
   return (
     <ThemeProvider value={activeTheme}>
+      <RealtimeProvider userId={user?.id ?? null} isOnline={isOnline}>
       <SafeAreaView style={[styles.safe, { backgroundColor: activeTheme.bg }]} edges={['top', 'bottom']}>
         <StatusBar style={themeMode === 'dark' ? 'light' : 'dark'} />
+
+        <GlobalInviteBar
+          onAccept={() => {
+            setShowProfile(false);
+            setActiveTab('solo');
+          }}
+        />
 
         <View style={styles.content}>
           {showProfile ? (
@@ -786,7 +878,7 @@ function AppShell() {
         </View>
 
         {!showProfile && !(hideHudRunning && timerRunning) ? (
-          <BottomDock
+          <DockWithBadge
             activeTab={activeTab}
             dailyIncomplete={dailySolves.length < 5}
             onSelect={(tab) => setActiveTab(tab)}
@@ -812,6 +904,7 @@ function AppShell() {
           onConfirmInstall={handleConfirmInstall}
         />
       </SafeAreaView>
+      </RealtimeProvider>
     </ThemeProvider>
   );
 }

@@ -10,12 +10,11 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { HubConnection, HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
 import {
-  Bell,
   Check,
   LogOut,
   MessageCircle,
+  RefreshCw,
   RotateCcw,
   RotateCw,
   Search,
@@ -23,18 +22,19 @@ import {
   Swords,
   UserPlus,
   Users,
+  WifiOff,
   X,
 } from 'lucide-react-native';
+import { useRealtime } from '../contexts/RealtimeContext';
 import { useMobileWcaTimer } from '../hooks/useMobileWcaTimer';
-import { API_BASE_URL, api, ensureFreshAccessToken } from '../lib/api';
+import { api } from '../lib/api';
 import { formatMs, generateScramble3x3 } from '../lib/cubeEngine';
 import { useTheme } from '../theme/ThemeContext';
 import type {
   FriendItemDto,
-  FriendsOverviewDto,
   SoloChatMessage,
-  SoloRoomInvite,
   SoloRoomSnapshot,
+  SolvePenalty,
   UserSearchItemDto,
 } from '../types/api';
 
@@ -55,12 +55,6 @@ const STICKER_PACK = [
 
 const EMOJI_ROW = ['😀', '😂', '😎', '🤯', '😱', '💀', '🔥', '⚡', '🏆', '👏', '🤝', '💪'] as const;
 
-const EMPTY_FRIENDS: FriendsOverviewDto = {
-  friends: [],
-  incomingRequests: [],
-  outgoingRequests: [],
-};
-
 interface SoloScreenProps {
   currentUserId: string | null;
   hapticEnabled: boolean;
@@ -69,6 +63,17 @@ interface SoloScreenProps {
 
 export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloScreenProps) {
   const t = useTheme();
+  const {
+    connection,
+    connectionState,
+    connected,
+    reconnectNow,
+    friendsOverview,
+    refreshFriends,
+    pendingAutoJoinCode,
+    consumeAutoJoinCode,
+  } = useRealtime();
+
   const [mode, setMode] = useState<'local' | 'online'>(() => (currentUserId ? 'online' : 'local'));
   const [scramble, setScramble] = useState(() => generateScramble3x3());
 
@@ -83,10 +88,21 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
   const [format, setFormat] = useState<'FIRST_TO_5' | 'BO5' | 'AO5'>('BO5');
   const [rematchFormat, setRematchFormat] = useState<'FIRST_TO_5' | 'BO5' | 'AO5'>('BO5');
   const [connecting, setConnecting] = useState(false);
-  const [connected, setConnected] = useState(false);
   const [room, setRoom] = useState<SoloRoomSnapshot | null>(null);
-  const hubRef = useRef<HubConnection | null>(null);
+  const [oppDisconnectedSec, setOppDisconnectedSec] = useState<number | null>(null);
+  const [pendingSolve, setPendingSolve] = useState<{
+    roomCode: string;
+    rawMs: number;
+    penalty: SolvePenalty;
+  } | null>(null);
+
   const chatOpenRef = useRef(false);
+  const roomRef = useRef<SoloRoomSnapshot | null>(null);
+  const pendingSolveRef = useRef<{ roomCode: string; rawMs: number; penalty: SolvePenalty } | null>(
+    null
+  );
+  roomRef.current = room;
+  pendingSolveRef.current = pendingSolve;
 
   // Chat & Sticker state
   const [chatMessages, setChatMessages] = useState<SoloChatMessage[]>([]);
@@ -98,11 +114,9 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
 
   // Friends & Invites state
   const [friendsTab, setFriendsTab] = useState<'friends' | 'requests' | 'search'>('friends');
-  const [friendsOverview, setFriendsOverview] = useState<FriendsOverviewDto>(EMPTY_FRIENDS);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<UserSearchItemDto[]>([]);
   const [invitedIds, setInvitedIds] = useState<Record<string, boolean>>({});
-  const [incomingInvite, setIncomingInvite] = useState<SoloRoomInvite | null>(null);
 
   chatOpenRef.current = chatOpen;
 
@@ -154,123 +168,131 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
       room.status !== 'IN_PROGRESS' ||
       Boolean(meInRoom?.submittedCurrentRound),
     onFinish: async (rawMs, penalty) => {
-      if (!room || !hubRef.current) return;
+      if (!room) return;
+      if (!connection || !connected) {
+        setPendingSolve({ roomCode: room.roomCode, rawMs, penalty });
+        Alert.alert('Mạng chập chờn', 'Đã lưu tạm kết quả và sẽ tự động gửi khi nối lại!');
+        return;
+      }
       try {
-        await hubRef.current.invoke('SubmitSolve', room.roomCode, rawMs, penalty);
+        await connection.invoke('SubmitSolve', room.roomCode, rawMs, penalty);
+        setPendingSolve(null);
       } catch (err) {
-        Alert.alert('Lỗi gửi kết quả', err instanceof Error ? err.message : 'Thử lại sau.');
+        setPendingSolve({ roomCode: room.roomCode, rawMs, penalty });
+        Alert.alert('Lỗi gửi kết quả', err instanceof Error ? err.message : 'Đã lưu tạm để gửi lại.');
       }
     },
   });
 
-  const loadFriends = useCallback(async () => {
-    if (!currentUserId) return;
-    try {
-      const data = await api.getFriends();
-      setFriendsOverview(data);
-    } catch {
-      // ignore if offline
-    }
-  }, [currentUserId]);
+  // Subscribe to room events on shared global SignalR connection
+  useEffect(() => {
+    if (!connection || !currentUserId) return;
 
-  const ensureHub = useCallback(async (): Promise<HubConnection> => {
-    if (hubRef.current && hubRef.current.state === 'Connected') {
-      return hubRef.current;
-    }
-    const token = await ensureFreshAccessToken();
-    if (!token) {
-      throw new Error('Cần đăng nhập tài khoản RubikTrainer để đấu Online 1v1.');
-    }
-    const conn = new HubConnectionBuilder()
-      .withUrl(`${API_BASE_URL}/hubs/solo`, {
-        accessTokenFactory: () => ensureFreshAccessToken(),
-      })
-      .withAutomaticReconnect()
-      .configureLogging(LogLevel.Warning)
-      .build();
-
-    conn.on('RoomStateUpdated', (snapshot: SoloRoomSnapshot) => {
+    const onRoomStateUpdated = (snapshot: SoloRoomSnapshot) => {
       setRoom(snapshot);
       setRematchFormat(snapshot.format);
       if (snapshot.chatMessages) setChatMessages(snapshot.chatMessages);
       if (snapshot.status === 'IN_PROGRESS') setInvitedIds({});
-    });
+      if (snapshot.status === 'FINISHED') setOppDisconnectedSec(null);
+    };
 
-    conn.on('RoomChatMessage', (msg: SoloChatMessage) => {
+    const onRoomChatMessage = (msg: SoloChatMessage) => {
       setChatMessages((prev) => {
         if (prev.some((x) => x.id === msg.id)) return prev;
-        return [...prev.slice(-99), msg];
+        const filtered = prev.filter(
+          (x) => !(x.id.startsWith('opt-') && x.senderId === msg.senderId && x.content === msg.content)
+        );
+        return [...filtered.slice(-99), msg];
       });
       if (
         !chatOpenRef.current &&
-        currentUserId &&
         msg.senderId.toLowerCase() !== currentUserId.toLowerCase()
       ) {
         setUnreadChat((c) => c + 1);
       }
-    });
+    };
 
-    conn.on('RoomReaction', (_fromUserId: string, text: string) => {
+    const onRoomReaction = (_fromUserId: string, text: string) => {
       setFloatingReaction(text);
       setTimeout(() => setFloatingReaction((cur) => (cur === text ? null : cur)), 2400);
-    });
+    };
 
-    conn.on('RoomInviteReceived', (invite: SoloRoomInvite) => {
-      setIncomingInvite(invite);
-    });
-
-    conn.on('RoomInviteDeclined', (_roomCode: string, friendId: string, friendName: string) => {
+    const onRoomInviteDeclined = (_roomCode: string, friendId: string, friendName: string) => {
       setInvitedIds((prev) => {
         const next = { ...prev };
         delete next[friendId];
         return next;
       });
       Alert.alert('Từ chối lời mời', `${friendName} đã từ chối lời mời vào phòng.`);
-    });
-
-    conn.on('FriendUpdated', () => {
-      void loadFriends();
-    });
-
-    conn.on('FriendPresenceChanged', (friendUserId: string, isOnline: boolean, inRoom: boolean) => {
-      setFriendsOverview((prev) => {
-        const updated = prev.friends.map((f) =>
-          f.userId.toLowerCase() === friendUserId.toLowerCase()
-            ? { ...f, isOnline, inRoom: isOnline && inRoom }
-            : f
-        );
-        updated.sort((a, b) => Number(b.isOnline) - Number(a.isOnline));
-        return { ...prev, friends: updated };
-      });
-    });
-
-    conn.onreconnected(() => {
-      setConnected(true);
-      void loadFriends();
-    });
-    conn.onclose(() => setConnected(false));
-
-    await conn.start();
-    hubRef.current = conn;
-    setConnected(true);
-    return conn;
-  }, [currentUserId, loadFriends]);
-
-  // Connect hub automatically when in online mode & logged in
-  useEffect(() => {
-    if (mode !== 'online' || !currentUserId) return;
-    void loadFriends();
-    ensureHub().catch(() => {});
-  }, [mode, currentUserId, ensureHub, loadFriends]);
-
-  useEffect(() => {
-    return () => {
-      if (hubRef.current) {
-        hubRef.current.stop().catch(() => {});
-        hubRef.current = null;
-      }
     };
-  }, []);
+
+    const onOpponentConnectionChanged = (
+      otherUserId: string,
+      isDisconnected: boolean,
+      graceSeconds: number
+    ) => {
+      if (otherUserId.toLowerCase() === currentUserId.toLowerCase()) return;
+      setOppDisconnectedSec(isDisconnected ? graceSeconds || 45 : null);
+    };
+
+    connection.on('RoomStateUpdated', onRoomStateUpdated);
+    connection.on('RoomChatMessage', onRoomChatMessage);
+    connection.on('RoomReaction', onRoomReaction);
+    connection.on('RoomInviteDeclined', onRoomInviteDeclined);
+    connection.on('OpponentConnectionChanged', onOpponentConnectionChanged);
+
+    return () => {
+      connection.off('RoomStateUpdated', onRoomStateUpdated);
+      connection.off('RoomChatMessage', onRoomChatMessage);
+      connection.off('RoomReaction', onRoomReaction);
+      connection.off('RoomInviteDeclined', onRoomInviteDeclined);
+      connection.off('OpponentConnectionChanged', onOpponentConnectionChanged);
+    };
+  }, [connection, currentUserId]);
+
+  // Auto-rejoin active room & flush pending solve on reconnect
+  useEffect(() => {
+    if (!connected || !connection) return;
+    const active = roomRef.current;
+    if (active && active.status !== 'FINISHED') {
+      connection
+        .invoke<SoloRoomSnapshot>('JoinRoom', active.roomCode)
+        .then(async (snap) => {
+          setRoom(snap);
+          if (snap.chatMessages) setChatMessages(snap.chatMessages);
+          const pending = pendingSolveRef.current;
+          if (pending && pending.roomCode === snap.roomCode) {
+            try {
+              await connection.invoke('SubmitSolve', pending.roomCode, pending.rawMs, pending.penalty);
+            } catch {}
+            setPendingSolve(null);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [connected, connection]);
+
+  // Auto-join room from GlobalInviteBar
+  useEffect(() => {
+    if (!connected || !connection || !pendingAutoJoinCode) return;
+    const code = consumeAutoJoinCode();
+    if (!code) return;
+    setMode('online');
+    (async () => {
+      try {
+        if (roomRef.current) {
+          await connection.invoke('LeaveRoom', roomRef.current.roomCode).catch(() => {});
+        }
+        const snapshot = (await connection.invoke('JoinRoom', code)) as SoloRoomSnapshot;
+        setRoom(snapshot);
+        setRematchFormat(snapshot.format);
+        setChatMessages(snapshot.chatMessages ?? []);
+        setUnreadChat(0);
+      } catch (err) {
+        Alert.alert('Không thể vào phòng', err instanceof Error ? err.message : 'Phòng đã đóng hoặc đủ người.');
+      }
+    })();
+  }, [connected, connection, pendingAutoJoinCode, consumeAutoJoinCode]);
 
   useEffect(() => {
     if (friendsTab !== 'search') return;
@@ -296,10 +318,13 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
       ]);
       return;
     }
+    if (!connection || !connected) {
+      await reconnectNow();
+      return;
+    }
     setConnecting(true);
     try {
-      const conn = await ensureHub();
-      const snapshot = (await conn.invoke('CreateRoom', format)) as SoloRoomSnapshot;
+      const snapshot = (await connection.invoke('CreateRoom', format)) as SoloRoomSnapshot;
       setRoom(snapshot);
       setRematchFormat(snapshot.format);
       setChatMessages(snapshot.chatMessages ?? []);
@@ -321,15 +346,17 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
       ]);
       return;
     }
+    if (!connection || !connected) {
+      await reconnectNow();
+      return;
+    }
     setConnecting(true);
     try {
-      const conn = await ensureHub();
-      const snapshot = (await conn.invoke('JoinRoom', code)) as SoloRoomSnapshot;
+      const snapshot = (await connection.invoke('JoinRoom', code)) as SoloRoomSnapshot;
       setRoom(snapshot);
       setRematchFormat(snapshot.format);
       setChatMessages(snapshot.chatMessages ?? []);
       setUnreadChat(0);
-      setIncomingInvite(null);
     } catch (err) {
       Alert.alert('Không thể vào phòng', err instanceof Error ? err.message : 'Mã phòng không tồn tại.');
     } finally {
@@ -338,54 +365,80 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
   };
 
   const handleLeaveRoom = async () => {
-    if (room && hubRef.current) {
+    if (room && connection) {
       try {
-        await hubRef.current.invoke('LeaveRoom', room.roomCode);
+        await connection.invoke('LeaveRoom', room.roomCode);
       } catch {}
     }
     setRoom(null);
     setChatMessages([]);
     setUnreadChat(0);
     setInvitedIds({});
+    setOppDisconnectedSec(null);
+    setPendingSolve(null);
+  };
+
+  const handleSetReady = async (ready: boolean) => {
+    if (!room || !connection) return;
+    try {
+      await connection.invoke('SetReady', room.roomCode, ready);
+    } catch (err) {
+      Alert.alert('Lỗi', err instanceof Error ? err.message : 'Không thể xác nhận sẵn sàng.');
+    }
   };
 
   const handleSendChat = async (content: string, kind: 'text' | 'sticker') => {
     const trimmed = content.trim();
-    if (!trimmed || !room || !hubRef.current) return;
+    if (!trimmed || !room || !connection || !currentUserId) return;
+    const optId = `opt-${Date.now()}`;
+    const optimistic: SoloChatMessage = {
+      id: optId,
+      senderId: currentUserId,
+      senderName: meInRoom?.displayName ?? 'Bạn',
+      content: trimmed,
+      kind,
+      sentAtUtc: new Date().toISOString(),
+    };
+    setChatMessages((prev) => [...prev.slice(-99), optimistic]);
+    if (kind === 'text') setChatText('');
     try {
-      await hubRef.current.invoke('SendChatMessage', room.roomCode, trimmed, kind);
-      if (kind === 'text') setChatText('');
-    } catch {}
+      await connection.invoke('SendChatMessage', room.roomCode, trimmed, kind);
+    } catch {
+      setChatMessages((prev) => prev.filter((x) => x.id !== optId));
+    }
   };
 
   const handleRequestRematch = async () => {
-    if (!room || !hubRef.current) return;
+    if (!room || !connection) return;
     try {
-      await hubRef.current.invoke('RequestRematch', room.roomCode, rematchFormat);
+      await connection.invoke('RequestRematch', room.roomCode, rematchFormat);
     } catch (err) {
       Alert.alert('Không thể đấu lại', err instanceof Error ? err.message : 'Thử lại sau.');
     }
   };
 
   const handleCancelRematch = async () => {
-    if (!room || !hubRef.current) return;
+    if (!room || !connection) return;
     try {
-      await hubRef.current.invoke('CancelRematch', room.roomCode);
+      await connection.invoke('CancelRematch', room.roomCode);
     } catch {}
   };
 
   const handleInviteFriend = async (friend: FriendItemDto) => {
+    if (!connection || !connected) {
+      await reconnectNow();
+      return;
+    }
     try {
-      const conn = await ensureHub();
       let code = room?.roomCode;
       if (!code) {
-        const snap = (await conn.invoke('CreateRoom', format)) as SoloRoomSnapshot;
+        const snap = (await connection.invoke('CreateRoom', format)) as SoloRoomSnapshot;
         setRoom(snap);
         setRematchFormat(snap.format);
         setChatMessages(snap.chatMessages ?? []);
         code = snap.roomCode;
       }
-      await conn.invoke('InviteFriendToRoom', code, friend.userId);
+      await connection.invoke('InviteFriendToRoom', code, friend.userId);
       setInvitedIds((prev) => ({ ...prev, [friend.userId]: true }));
       Alert.alert('Đã gửi lời mời', `Đã mời ${friend.displayName} vào phòng #${code}!`);
     } catch (err) {
@@ -393,20 +446,11 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
     }
   };
 
-  const handleDeclineInvite = async () => {
-    if (incomingInvite && hubRef.current) {
-      hubRef.current
-        .invoke('DeclineRoomInvite', incomingInvite.roomCode, incomingInvite.fromUserId)
-        .catch(() => {});
-    }
-    setIncomingInvite(null);
-  };
-
   const handleAddFriendById = async (targetUserId: string) => {
     try {
       const res = await api.sendFriendRequest({ targetUserId });
       Alert.alert('Kết bạn', res.message);
-      void loadFriends();
+      void refreshFriends();
       setSearchResults((prev) =>
         prev.map((u) =>
           u.userId === targetUserId
@@ -425,6 +469,14 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
     setScramble(generateScramble3x3());
   };
 
+  const readyUserIds = room?.readyUserIds ?? [];
+  const myReady = Boolean(
+    currentUserId && readyUserIds.some((id) => id.toLowerCase() === currentUserId.toLowerCase())
+  );
+  const oppReady = Boolean(
+    opponentInRoom &&
+      readyUserIds.some((id) => id.toLowerCase() === opponentInRoom.userId.toLowerCase())
+  );
   const rematchVotes = room?.rematchVotes ?? [];
   const leftUserIds = room?.leftUserIds ?? [];
   const myRematchVoted = Boolean(
@@ -465,34 +517,41 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
         </View>
       </View>
 
-      {/* Incoming Room Invite Banner */}
-      {incomingInvite && (
+      {/* Connection Health & Opponent Disconnect Banners */}
+      {mode === 'online' && currentUserId && connectionState !== 'connected' && (
         <View style={[styles.inviteBanner, { backgroundColor: t.orangeSoft, borderColor: t.orange }]}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-            <Bell size={16} color={t.orange} />
-            <View style={{ flex: 1 }}>
-              <Text style={{ fontSize: 12, fontWeight: '900', color: t.ink }} numberOfLines={1}>
-                {incomingInvite.fromDisplayName} mời đấu Solo ({incomingInvite.format})
-              </Text>
-              <Text style={{ fontSize: 11, fontFamily: t.mono, color: t.muted }}>
-                Phòng #{incomingInvite.roomCode}
-              </Text>
-            </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+            <WifiOff size={15} color={t.orange} />
+            <Text style={{ fontSize: 11.5, fontWeight: '800', color: t.ink }}>
+              {connectionState === 'reconnecting'
+                ? 'Đang kết nối lại Realtime...'
+                : 'Mất kết nối Realtime.'}
+            </Text>
           </View>
-          <View style={{ flexDirection: 'row', gap: 6 }}>
-            <Pressable
-              style={[styles.pillBtn, { backgroundColor: t.green }]}
-              onPress={() => void handleJoinRoom(incomingInvite.roomCode)}
-            >
-              <Text style={{ fontSize: 11, fontWeight: '900', color: '#fff' }}>Vào ngay</Text>
-            </Pressable>
+          {connectionState === 'disconnected' && (
             <Pressable
               style={[styles.pillBtn, { backgroundColor: t.surface, borderWidth: 1, borderColor: t.border }]}
-              onPress={() => void handleDeclineInvite()}
+              onPress={() => void reconnectNow()}
             >
-              <X size={13} color={t.ink} />
+              <RefreshCw size={12} color={t.ink} />
+              <Text style={{ fontSize: 11, fontWeight: '800', color: t.ink }}>Thử lại</Text>
             </Pressable>
-          </View>
+          )}
+        </View>
+      )}
+      {oppDisconnectedSec !== null && room && room.status === 'IN_PROGRESS' && (
+        <View style={[styles.inviteBanner, { backgroundColor: t.redSoft, borderColor: t.red }]}>
+          <WifiOff size={15} color={t.red} />
+          <Text style={{ fontSize: 11.5, fontWeight: '800', color: t.red, flex: 1 }}>
+            Đối thủ đang mất kết nối (chờ {oppDisconnectedSec}s để nối lại)...
+          </Text>
+        </View>
+      )}
+      {pendingSolve && (
+        <View style={[styles.inviteBanner, { backgroundColor: t.blueSoft, borderColor: t.blue }]}>
+          <Text style={{ fontSize: 11.5, fontWeight: '800', color: t.blue, flex: 1 }}>
+            ⏱ Đã lưu tạm kết quả ({formatMs(pendingSolve.rawMs)}) — tự gửi khi có mạng!
+          </Text>
         </View>
       )}
 
@@ -702,8 +761,62 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
             </View>
           )}
 
-          {/* Finished Rematch Panel OR Live Timer Pad */}
-          {room.status === 'FINISHED' ? (
+          {/* Ready-Check Panel when both players are in WAITING room */}
+          {room.status === 'WAITING' && opponentInRoom ? (
+            <View style={[styles.onlinePad, { backgroundColor: t.surface, borderColor: t.border, gap: 12 }]}>
+              <Text style={{ fontSize: 15, fontWeight: '900', color: t.ink }}>
+                ⚔️ Đủ 2 người — Xác nhận sẵn sàng
+              </Text>
+              <Text style={{ fontSize: 12, color: t.muted, textAlign: 'center' }}>
+                Cả hai cần bấm Sẵn sàng để bắt đầu trận đấu.
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
+                <View
+                  style={[
+                    styles.vsCard,
+                    { backgroundColor: myReady ? t.greenSoft : t.bg, borderColor: myReady ? t.green : t.border },
+                  ]}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: '800', color: t.ink }} numberOfLines={1}>
+                    Bạn
+                  </Text>
+                  <Text style={{ fontSize: 11, fontWeight: '800', color: myReady ? t.green : t.muted, marginTop: 3 }}>
+                    {myReady ? '✓ Sẵn sàng' : '○ Chờ xác nhận'}
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.vsCard,
+                    { backgroundColor: oppReady ? t.greenSoft : t.bg, borderColor: oppReady ? t.green : t.border },
+                  ]}
+                >
+                  <Text style={{ fontSize: 12, fontWeight: '800', color: t.ink }} numberOfLines={1}>
+                    {opponentInRoom.displayName}
+                  </Text>
+                  <Text style={{ fontSize: 11, fontWeight: '800', color: oppReady ? t.green : t.muted, marginTop: 3 }}>
+                    {oppReady ? '✓ Sẵn sàng' : '○ Chờ xác nhận'}
+                  </Text>
+                </View>
+              </View>
+              {myReady ? (
+                <Pressable
+                  style={[styles.pillBtn, { backgroundColor: t.segmentBg, paddingHorizontal: 16, paddingVertical: 10 }]}
+                  onPress={() => void handleSetReady(false)}
+                >
+                  <Text style={{ fontSize: 12.5, fontWeight: '800', color: t.ink }}>Hủy sẵn sàng</Text>
+                </Pressable>
+              ) : (
+                <Pressable
+                  style={[styles.primaryBtn, { backgroundColor: t.green, marginBottom: 0, width: '92%' }]}
+                  onPress={() => void handleSetReady(true)}
+                >
+                  <Text style={[styles.primaryBtnText, { color: '#fff' }]}>
+                    {oppReady ? '✓ Đối thủ đã sẵn sàng — Bắt đầu!' : '✓ Sẵn sàng bắt đầu trận'}
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+          ) : room.status === 'FINISHED' ? (
             <View style={[styles.onlinePad, { backgroundColor: t.surface, borderColor: t.border, gap: 10 }]}>
               <Text style={{ fontSize: 22, fontWeight: '900', color: room.winnerId === currentUserId ? t.green : t.ink }}>
                 {room.winnerId === currentUserId
@@ -787,8 +900,8 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
             <Pressable
               style={[styles.onlinePad, { backgroundColor: t.surface, borderColor: t.border }]}
               onPressIn={() => {
-                if (room.status === 'IN_PROGRESS' && hubRef.current) {
-                  hubRef.current.invoke('UpdateStatus', room.roomCode, 'SOLVING').catch(() => {});
+                if (room.status === 'IN_PROGRESS' && connection) {
+                  connection.invoke('UpdateStatus', room.roomCode, 'SOLVING').catch(() => {});
                 }
                 onlineTimer.handlePressIn();
               }}
@@ -1020,7 +1133,7 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                             style={[styles.pillBtn, { backgroundColor: t.green }]}
                             onPress={async () => {
                               await api.acceptFriendRequest(req.friendshipId);
-                              void loadFriends();
+                              void refreshFriends();
                             }}
                           >
                             <Check size={13} color="#fff" />
@@ -1029,7 +1142,7 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                             style={[styles.pillBtn, { backgroundColor: t.redSoft }]}
                             onPress={async () => {
                               await api.declineFriendRequest(req.friendshipId);
-                              void loadFriends();
+                              void refreshFriends();
                             }}
                           >
                             <X size={13} color={t.red} />

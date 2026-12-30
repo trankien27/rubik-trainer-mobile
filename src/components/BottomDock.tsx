@@ -8,6 +8,7 @@ export type TabKey = 'timer' | 'practice' | 'daily' | 'solo' | 'rank';
 interface BottomDockProps {
   activeTab: TabKey;
   dailyIncomplete: boolean;
+  soloBadgeCount?: number;
   onSelect: (tab: TabKey) => void;
 }
 
@@ -19,7 +20,12 @@ const TABS: Array<{ key: TabKey; label: string; Icon: typeof Timer }> = [
   { key: 'rank', label: 'BXH', Icon: Trophy },
 ];
 
-export function BottomDock({ activeTab, dailyIncomplete, onSelect }: BottomDockProps) {
+export function BottomDock({
+  activeTab,
+  dailyIncomplete,
+  soloBadgeCount = 0,
+  onSelect,
+}: BottomDockProps) {
   const t = useTheme();
   return (
     <View
@@ -40,6 +46,9 @@ export function BottomDock({ activeTab, dailyIncomplete, onSelect }: BottomDockP
           >
             {key === 'daily' && dailyIncomplete ? (
               <View style={[styles.dot, { backgroundColor: t.orange }]} />
+            ) : null}
+            {key === 'solo' && soloBadgeCount > 0 ? (
+              <View style={[styles.dot, { backgroundColor: t.red }]} />
             ) : null}
             <Icon size={19} color={active ? t.blue : t.muted} strokeWidth={2.2} />
             <Text
