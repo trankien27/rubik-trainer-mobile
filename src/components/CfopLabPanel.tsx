@@ -141,7 +141,7 @@ export function CfopLabPanel({ hapticEnabled }: CfopLabPanelProps) {
             }}
           >
             <Shuffle size={13} color={t.ink} />
-            <Text style={{ fontSize: 11, fontWeight: '800', color: t.ink }}>Đổi thế</Text>
+            <Text style={{ fontSize: 11, fontWeight: '800', color: t.ink }}>Đổi trường hợp</Text>
           </Pressable>
         </View>
 
@@ -195,7 +195,7 @@ export function CfopLabPanel({ hapticEnabled }: CfopLabPanelProps) {
         <Text style={{ fontSize: 11.5, fontWeight: '600', color: t.muted, marginTop: 6 }}>
           {track === 'cross'
             ? 'Chạm để quan sát 15s · Giữ 0.3s để bấm giờ Cross'
-            : 'Nhấn giữ 0.3s → thả để bấm giờ thế luyện'}
+            : 'Nhấn giữ 0.3s → thả để bấm giờ trường hợp đang luyện'}
         </Text>
       </Pressable>
 

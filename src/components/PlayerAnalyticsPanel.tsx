@@ -200,7 +200,7 @@ export function PlayerAnalyticsPanel({
             <View style={[styles.card, { backgroundColor: t.surface, borderColor: t.border }]}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <AlertTriangle size={14} color={t.orange} />
-                <Text style={[styles.kicker, { color: t.muted }]}>CÁC THẾ CẦN LUYỆN THÊM</Text>
+                <Text style={[styles.kicker, { color: t.muted }]}>CÁC TRƯỜNG HỢP CẦN LUYỆN THÊM</Text>
               </View>
               {data.cfop.weakCases.slice(0, 6).map((w) => (
                 <View

@@ -203,8 +203,8 @@ export function MoreScreen({
       </View>
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {/* Công thức & Luyện thế */}
-        <Text style={[styles.sectionKicker, { color: t.muted }]}>CÔNG THỨC &amp; LUYỆN THẾ</Text>
+        {/* Công thức & Luyện tập */}
+        <Text style={[styles.sectionKicker, { color: t.muted }]}>CÔNG THỨC &amp; LUYỆN TẬP</Text>
 
         <Pressable
           style={[styles.featureCard, { backgroundColor: t.surface, borderColor: t.border }]}
@@ -221,7 +221,7 @@ export function MoreScreen({
               </View>
             </View>
             <Text style={[styles.featureSub, { color: t.muted }]}>
-              41 F2L · 57 OLL · 21 PLL · 472 ZBLL đầy đủ (7 tập OCLL) kèm bấm giờ luyện từng thế
+              41 F2L · 57 OLL · 21 PLL · 472 ZBLL đầy đủ (7 nhóm OCLL) kèm bấm giờ luyện từng trường hợp
             </Text>
           </View>
           <ChevronRight size={18} color={t.muted} />

@@ -182,7 +182,7 @@ export function LlComboPanel({
           onPress={() => setOnlyLearned((v) => !v)}
         >
           <Text style={[styles.chipText, { color: onlyLearned ? t.blue : t.muted }]}>
-            {onlyLearned ? '✓ Chỉ thế đã thuộc' : 'Tất cả OLL/PLL'}
+            {onlyLearned ? '✓ Chỉ trường hợp đã thuộc' : 'Tất cả OLL/PLL'}
           </Text>
         </Pressable>
         <Pressable
