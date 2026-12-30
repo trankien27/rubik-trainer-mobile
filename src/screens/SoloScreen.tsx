@@ -146,7 +146,7 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
 
   const meInRoom =
     room && currentUserId
-      ? room.player1.userId === currentUserId
+      ? room.player1?.userId === currentUserId
         ? room.player1
         : room.player2?.userId === currentUserId
           ? room.player2
@@ -155,10 +155,20 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
 
   const opponentInRoom =
     room && currentUserId
-      ? room.player1.userId === currentUserId
+      ? room.player1?.userId === currentUserId
         ? room.player2
-        : room.player1
+        : room.player2?.userId === currentUserId
+          ? room.player1
+          : null
       : null;
+
+  const lobbySpectators = room?.spectators ?? [];
+  const isHost = Boolean(
+    room &&
+      currentUserId &&
+      ((room.hostUserId && room.hostUserId.toLowerCase() === currentUserId.toLowerCase()) ||
+        (!room.hostUserId && room.player1?.userId.toLowerCase() === currentUserId.toLowerCase()))
+  );
 
   const onlineTimer = useMobileWcaTimer({
     inspectionEnabled: false,
@@ -384,6 +394,33 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
       await connection.invoke('SetReady', room.roomCode, ready);
     } catch (err) {
       Alert.alert('Lỗi', err instanceof Error ? err.message : 'Không thể xác nhận sẵn sàng.');
+    }
+  };
+
+  const handleSwitchSlot = async (targetSlot: 'p1' | 'p2' | 'spectator') => {
+    if (!room || !connection) return;
+    try {
+      await connection.invoke('SwitchSlot', room.roomCode, targetSlot);
+    } catch (err) {
+      Alert.alert('Không thể đổi vị trí', err instanceof Error ? err.message : 'Thử lại sau.');
+    }
+  };
+
+  const handleSwapSides = async () => {
+    if (!room || !connection) return;
+    try {
+      await connection.invoke('SwapSides', room.roomCode);
+    } catch (err) {
+      Alert.alert('Lỗi', err instanceof Error ? err.message : 'Không thể đổi bên.');
+    }
+  };
+
+  const handleStartMatch = async () => {
+    if (!room || !connection) return;
+    try {
+      await connection.invoke('StartMatch', room.roomCode);
+    } catch (err) {
+      Alert.alert('Chưa thể bắt đầu', err instanceof Error ? err.message : 'Thử lại sau.');
     }
   };
 
@@ -682,10 +719,10 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
           <View style={styles.vsRow}>
             <View style={[styles.vsCard, { backgroundColor: t.surface, borderColor: t.blue }]}>
               <Text style={[styles.vsName, { color: t.ink }]} numberOfLines={1}>
-                {meInRoom?.displayName || room.player1.displayName}
+                {meInRoom?.displayName || room.player1?.displayName || 'Bên Xanh (P1)'}
               </Text>
               <Text style={[styles.vsScore, { fontFamily: t.mono, color: t.blue }]}>
-                {meInRoom?.score ?? room.player1.score}
+                {meInRoom?.score ?? room.player1?.score ?? 0}
               </Text>
               <Text style={{ fontSize: 10.5, fontWeight: '700', color: t.muted }}>
                 {meInRoom?.submittedCurrentRound ? 'Đã xong ✓' : meInRoom?.status || 'READY'}
@@ -761,61 +798,167 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
             </View>
           )}
 
-          {/* Ready-Check Panel when both players are in WAITING room */}
-          {room.status === 'WAITING' && opponentInRoom ? (
-            <View style={[styles.onlinePad, { backgroundColor: t.surface, borderColor: t.border, gap: 12 }]}>
-              <Text style={{ fontSize: 15, fontWeight: '900', color: t.ink }}>
-                ⚔️ Đủ 2 người — Xác nhận sẵn sàng
-              </Text>
-              <Text style={{ fontSize: 12, color: t.muted, textAlign: 'center' }}>
-                Cả hai cần bấm Sẵn sàng để bắt đầu trận đấu.
-              </Text>
-              <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
-                <View
-                  style={[
-                    styles.vsCard,
-                    { backgroundColor: myReady ? t.greenSoft : t.bg, borderColor: myReady ? t.green : t.border },
-                  ]}
-                >
-                  <Text style={{ fontSize: 12, fontWeight: '800', color: t.ink }} numberOfLines={1}>
-                    Bạn
+          {/* Custom Lobby Panel when in WAITING room */}
+          {room.status === 'WAITING' ? (
+            <ScrollView
+              style={{ flex: 1 }}
+              contentContainerStyle={{ gap: 10, paddingBottom: 12 }}
+              showsVerticalScrollIndicator={false}
+            >
+              <View style={[styles.onlineCard, { backgroundColor: t.surface, borderColor: t.border, gap: 10 }]}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+                  <Text style={{ fontSize: 14, fontWeight: '900', color: t.ink }}>
+                    Đội hình thi đấu (1v1)
                   </Text>
-                  <Text style={{ fontSize: 11, fontWeight: '800', color: myReady ? t.green : t.muted, marginTop: 3 }}>
-                    {myReady ? '✓ Sẵn sàng' : '○ Chờ xác nhận'}
-                  </Text>
+                  {isHost && (
+                    <Pressable
+                      style={[styles.pillBtn, { backgroundColor: t.segmentBg }]}
+                      onPress={() => void handleSwapSides()}
+                    >
+                      <Text style={{ fontSize: 11.5, fontWeight: '800', color: t.ink }}>⇄ Đổi bên</Text>
+                    </Pressable>
+                  )}
                 </View>
-                <View
-                  style={[
-                    styles.vsCard,
-                    { backgroundColor: oppReady ? t.greenSoft : t.bg, borderColor: oppReady ? t.green : t.border },
-                  ]}
-                >
-                  <Text style={{ fontSize: 12, fontWeight: '800', color: t.ink }} numberOfLines={1}>
-                    {opponentInRoom.displayName}
-                  </Text>
-                  <Text style={{ fontSize: 11, fontWeight: '800', color: oppReady ? t.green : t.muted, marginTop: 3 }}>
-                    {oppReady ? '✓ Sẵn sàng' : '○ Chờ xác nhận'}
-                  </Text>
+
+                <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
+                  {([
+                    { key: 'p1' as const, label: 'Bên Xanh · P1', player: room.player1, accent: '#0071e3' },
+                    { key: 'p2' as const, label: 'Bên Đỏ · P2', player: room.player2, accent: '#ef4444' },
+                  ]).map((side) => {
+                    const sideReady = Boolean(
+                      side.player &&
+                        readyUserIds.some((id) => id.toLowerCase() === side.player!.userId.toLowerCase())
+                    );
+                    if (!side.player) {
+                      return (
+                        <Pressable
+                          key={side.key}
+                          style={[
+                            styles.vsCard,
+                            {
+                              backgroundColor: t.bg,
+                              borderColor: side.accent,
+                              borderStyle: 'dashed',
+                              paddingVertical: 14,
+                            },
+                          ]}
+                          onPress={() => void handleSwitchSlot(side.key)}
+                        >
+                          <Text style={{ fontSize: 10.5, fontWeight: '800', color: side.accent }}>
+                            {side.label}
+                          </Text>
+                          <Text style={{ fontSize: 12, fontWeight: '800', color: t.ink, marginTop: 4 }}>
+                            + Nhấn để vào
+                          </Text>
+                        </Pressable>
+                      );
+                    }
+                    return (
+                      <View
+                        key={side.key}
+                        style={[
+                          styles.vsCard,
+                          {
+                            backgroundColor: sideReady ? t.greenSoft : t.bg,
+                            borderColor: sideReady ? t.green : side.accent,
+                          },
+                        ]}
+                      >
+                        <Text style={{ fontSize: 10.5, fontWeight: '800', color: side.accent }}>
+                          {side.label}
+                        </Text>
+                        <Text style={{ fontSize: 13, fontWeight: '900', color: t.ink, marginTop: 3 }} numberOfLines={1}>
+                          {side.player.displayName}
+                        </Text>
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: sideReady ? t.green : t.muted, marginTop: 2 }}>
+                          {sideReady ? '✓ Sẵn sàng' : '○ Đang chờ'}
+                        </Text>
+                      </View>
+                    );
+                  })}
+                </View>
+
+                {/* Spectator Bench */}
+                <View style={{ width: '100%', paddingTop: 6, borderTopWidth: 1, borderTopColor: t.border, gap: 6 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={{ fontSize: 12, fontWeight: '800', color: t.ink }}>
+                      Khán giả ({lobbySpectators.length})
+                    </Text>
+                    {meInRoom && (
+                      <Pressable
+                        style={[styles.pillBtn, { backgroundColor: t.segmentBg }]}
+                        onPress={() => void handleSwitchSlot('spectator')}
+                      >
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: t.ink }}>↓ Xuống Khán giả</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                  {lobbySpectators.length === 0 ? (
+                    <Text style={{ fontSize: 11.5, color: t.muted }}>Chưa có khán giả nào trong phòng.</Text>
+                  ) : (
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                      {lobbySpectators.map((s) => (
+                        <View
+                          key={s.userId}
+                          style={[styles.stickerChip, { backgroundColor: t.bg, borderColor: t.border }]}
+                        >
+                          <Text style={{ fontSize: 11.5, fontWeight: '700', color: t.ink }}>{s.displayName}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                </View>
+
+                {/* Ready & Host Start Buttons */}
+                <View style={{ width: '100%', gap: 8, marginTop: 4 }}>
+                  {meInRoom ? (
+                    <Pressable
+                      style={[
+                        styles.primaryBtn,
+                        { backgroundColor: myReady ? t.green : t.segmentBg, marginBottom: 0 },
+                      ]}
+                      onPress={() => void handleSetReady(!myReady)}
+                    >
+                      <Text style={[styles.primaryBtnText, { color: myReady ? '#fff' : t.ink }]}>
+                        {myReady ? '✓ Đã sẵn sàng (Bấm để hủy)' : 'Xác nhận Sẵn sàng'}
+                      </Text>
+                    </Pressable>
+                  ) : (
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: t.muted, textAlign: 'center' }}>
+                      Bạn đang ở khu vực Khán giả (sẽ tự động xem live khi trận bắt đầu)
+                    </Text>
+                  )}
+
+                  {isHost && (
+                    <Pressable
+                      disabled={
+                        !room.player1 ||
+                        !room.player2 ||
+                        !readyUserIds.some((id) => id.toLowerCase() === room.player1!.userId.toLowerCase()) ||
+                        !readyUserIds.some((id) => id.toLowerCase() === room.player2!.userId.toLowerCase())
+                      }
+                      style={[
+                        styles.primaryBtn,
+                        {
+                          backgroundColor: '#ef4444',
+                          marginBottom: 0,
+                          opacity:
+                            room.player1 &&
+                            room.player2 &&
+                            readyUserIds.some((id) => id.toLowerCase() === room.player1!.userId.toLowerCase()) &&
+                            readyUserIds.some((id) => id.toLowerCase() === room.player2!.userId.toLowerCase())
+                              ? 1
+                              : 0.45,
+                        },
+                      ]}
+                      onPress={() => void handleStartMatch()}
+                    >
+                      <Text style={[styles.primaryBtnText, { color: '#fff' }]}>Bắt đầu trận đấu</Text>
+                    </Pressable>
+                  )}
                 </View>
               </View>
-              {myReady ? (
-                <Pressable
-                  style={[styles.pillBtn, { backgroundColor: t.segmentBg, paddingHorizontal: 16, paddingVertical: 10 }]}
-                  onPress={() => void handleSetReady(false)}
-                >
-                  <Text style={{ fontSize: 12.5, fontWeight: '800', color: t.ink }}>Hủy sẵn sàng</Text>
-                </Pressable>
-              ) : (
-                <Pressable
-                  style={[styles.primaryBtn, { backgroundColor: t.green, marginBottom: 0, width: '92%' }]}
-                  onPress={() => void handleSetReady(true)}
-                >
-                  <Text style={[styles.primaryBtnText, { color: '#fff' }]}>
-                    {oppReady ? '✓ Đối thủ đã sẵn sàng — Bắt đầu!' : '✓ Sẵn sàng bắt đầu trận'}
-                  </Text>
-                </Pressable>
-              )}
-            </View>
+            </ScrollView>
           ) : room.status === 'FINISHED' ? (
             <View style={[styles.onlinePad, { backgroundColor: t.surface, borderColor: t.border, gap: 10 }]}>
               <Text style={{ fontSize: 22, fontWeight: '900', color: room.winnerId === currentUserId ? t.green : t.ink }}>
@@ -927,9 +1070,9 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                   : formatMs(onlineTimer.elapsedMs || 0)}
               </Text>
               <Text style={{ fontSize: 12, fontWeight: '600', color: t.muted, marginTop: 8, textAlign: 'center' }}>
-                {room.status === 'WAITING'
-                  ? 'Đang chờ đối thủ vào phòng (hỗ trợ đấu chéo với bản Web)...'
-                  : meInRoom?.submittedCurrentRound
+                {!meInRoom
+                  ? 'Bạn đang xem trực tiếp trận đấu'
+                  : meInRoom.submittedCurrentRound
                     ? 'Đã gửi kết quả · Đang chờ đối thủ hoàn thành...'
                     : 'Nhấn giữ 0.3s → thả để bắt đầu ván đấu'}
               </Text>
