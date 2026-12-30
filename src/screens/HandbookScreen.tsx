@@ -14,6 +14,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Check, ExternalLink, Play, PlayCircle, RotateCcw, Search, X } from 'lucide-react-native';
 import { CfopSplitPanel } from '../components/CfopSplitPanel';
+import { LastLayerPreview2D } from '../components/LastLayerPreview2D';
 import { CFOP_HANDBOOK, type CfopCase, type CfopCategoryKey } from '../data/cfopHandbook';
 import { CFOP_IMAGES } from '../data/cfopImages';
 import {
@@ -256,6 +257,8 @@ export function HandbookScreen({
               <View style={styles.tileImgWrap}>
                 {imgSrc ? (
                   <Image source={imgSrc} style={styles.tileImg} resizeMode="contain" />
+                ) : cat === 'zbll' ? (
+                  <LastLayerPreview2D algorithm={item.algorithm} size={64} />
                 ) : (
                   <Text style={[styles.fallbackCode, { fontFamily: t.mono, color: t.ink }]}>
                     {item.code}
@@ -311,7 +314,9 @@ export function HandbookScreen({
                         style={styles.modalPreviewImg}
                         resizeMode="contain"
                       />
-                    ) : null}
+                    ) : (
+                      <LastLayerPreview2D algorithm={selected.algorithm} size={136} />
+                    )}
                   </View>
 
                   <Text style={[styles.modalAlgLabel, { color: t.muted }]}>
