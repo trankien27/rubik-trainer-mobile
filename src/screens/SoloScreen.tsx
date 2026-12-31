@@ -99,6 +99,52 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
   const [p2Score, setP2Score] = useState(0);
   const [p1Ms, setP1Ms] = useState<number | null>(null);
   const [p2Ms, setP2Ms] = useState<number | null>(null);
+  const [p1Penalty, setP1Penalty] = useState<SolvePenalty>('OK');
+  const [p2Penalty, setP2Penalty] = useState<SolvePenalty>('OK');
+  const localRoundWinnerRef = useRef<'p1' | 'p2' | null>(null);
+
+  const calcLocalEff = (rawMs: number | null, penalty: SolvePenalty): number | null => {
+    if (rawMs === null || penalty === 'DNF') return null;
+    return penalty === 'PLUS2' ? rawMs + 2000 : rawMs;
+  };
+
+  const reconcileLocalRoundScore = (
+    nextP1Ms: number | null,
+    nextP1Pen: SolvePenalty,
+    nextP2Ms: number | null,
+    nextP2Pen: SolvePenalty
+  ) => {
+    const prevWinner = localRoundWinnerRef.current;
+    let nextWinner: 'p1' | 'p2' | null = null;
+    if (nextP1Ms !== null && nextP2Ms !== null) {
+      const e1 = calcLocalEff(nextP1Ms, nextP1Pen);
+      const e2 = calcLocalEff(nextP2Ms, nextP2Pen);
+      if (e1 !== null && (e2 === null || e1 < e2)) nextWinner = 'p1';
+      else if (e2 !== null && (e1 === null || e2 < e1)) nextWinner = 'p2';
+    }
+    if (prevWinner === nextWinner) return;
+    if (prevWinner === 'p1') setP1Score((s) => Math.max(0, s - 1));
+    if (prevWinner === 'p2') setP2Score((s) => Math.max(0, s - 1));
+    if (nextWinner === 'p1') setP1Score((s) => s + 1);
+    if (nextWinner === 'p2') setP2Score((s) => s + 1);
+    localRoundWinnerRef.current = nextWinner;
+  };
+
+  const applyLocalPenalty = (side: 'p1' | 'p2', penalty: SolvePenalty) => {
+    if (side === 'p1') {
+      const nextMs = p1Ms === null && penalty === 'DNF' ? 0 : p1Ms;
+      if (nextMs === null) return;
+      setP1Ms(nextMs);
+      setP1Penalty(penalty);
+      reconcileLocalRoundScore(nextMs, penalty, p2Ms, p2Penalty);
+    } else {
+      const nextMs = p2Ms === null && penalty === 'DNF' ? 0 : p2Ms;
+      if (nextMs === null) return;
+      setP2Ms(nextMs);
+      setP2Penalty(penalty);
+      reconcileLocalRoundScore(p1Ms, p1Penalty, nextMs, penalty);
+    }
+  };
 
   // Online SignalR Solo 1v1 state
   const [roomInput, setRoomInput] = useState('');
@@ -112,6 +158,12 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
     rawMs: number;
     penalty: SolvePenalty;
   } | null>(null);
+  const [draftSolve, setDraftSolve] = useState<{
+    roundNumber: number;
+    rawMs: number;
+    penalty: SolvePenalty;
+  } | null>(null);
+  const [submittingDraft, setSubmittingDraft] = useState(false);
 
   const chatOpenRef = useRef(false);
   const roomRef = useRef<SoloRoomSnapshot | null>(null);
@@ -140,24 +192,20 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
   const p1Timer = useMobileWcaTimer({
     inspectionEnabled: false,
     hapticEnabled,
-    onFinish: (ms) => {
+    onFinish: (ms, pen) => {
       setP1Ms(ms);
-      if (p2Ms !== null) {
-        if (ms < p2Ms) setP1Score((s) => s + 1);
-        else if (p2Ms < ms) setP2Score((s) => s + 1);
-      }
+      setP1Penalty(pen);
+      reconcileLocalRoundScore(ms, pen, p2Ms, p2Penalty);
     },
   });
 
   const p2Timer = useMobileWcaTimer({
     inspectionEnabled: false,
     hapticEnabled,
-    onFinish: (ms) => {
+    onFinish: (ms, pen) => {
       setP2Ms(ms);
-      if (p1Ms !== null) {
-        if (ms < p1Ms) setP2Score((s) => s + 1);
-        else if (p1Ms < ms) setP1Score((s) => s + 1);
-      }
+      setP2Penalty(pen);
+      reconcileLocalRoundScore(p1Ms, p1Penalty, ms, pen);
     },
   });
 
@@ -187,27 +235,48 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
         (!room.hostUserId && room.player1?.userId.toLowerCase() === currentUserId.toLowerCase()))
   );
 
+  const submitOnlineSolve = async (rawMs: number, penalty: SolvePenalty) => {
+    if (!room) return;
+    setSubmittingDraft(true);
+    try {
+      if (!connection || !connected) {
+        setPendingSolve({ roomCode: room.roomCode, rawMs, penalty });
+        setDraftSolve(null);
+        Alert.alert('Mạng chập chờn', 'Đã lưu tạm kết quả và sẽ tự động gửi khi nối lại!');
+        return;
+      }
+      await connection.invoke('SubmitSolve', room.roomCode, rawMs, penalty);
+      setPendingSolve(null);
+      setDraftSolve(null);
+    } catch (err) {
+      setPendingSolve({ roomCode: room.roomCode, rawMs, penalty });
+      setDraftSolve(null);
+      Alert.alert('Lỗi gửi kết quả', err instanceof Error ? err.message : 'Đã lưu tạm để gửi lại.');
+    } finally {
+      setSubmittingDraft(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!room || room.status !== 'IN_PROGRESS' || meInRoom?.submittedCurrentRound) {
+      setDraftSolve(null);
+      return;
+    }
+    setDraftSolve((cur) => (cur && cur.roundNumber !== room.currentRound ? null : cur));
+  }, [room?.roomCode, room?.currentRound, room?.status, meInRoom?.submittedCurrentRound]);
+
   const onlineTimer = useMobileWcaTimer({
     inspectionEnabled: false,
     hapticEnabled,
     disabled:
       !room ||
       room.status !== 'IN_PROGRESS' ||
-      Boolean(meInRoom?.submittedCurrentRound),
-    onFinish: async (rawMs, penalty) => {
-      if (!room) return;
-      if (!connection || !connected) {
-        setPendingSolve({ roomCode: room.roomCode, rawMs, penalty });
-        Alert.alert('Mạng chập chờn', 'Đã lưu tạm kết quả và sẽ tự động gửi khi nối lại!');
-        return;
-      }
-      try {
-        await connection.invoke('SubmitSolve', room.roomCode, rawMs, penalty);
-        setPendingSolve(null);
-      } catch (err) {
-        setPendingSolve({ roomCode: room.roomCode, rawMs, penalty });
-        Alert.alert('Lỗi gửi kết quả', err instanceof Error ? err.message : 'Đã lưu tạm để gửi lại.');
-      }
+      !meInRoom ||
+      Boolean(meInRoom.submittedCurrentRound) ||
+      draftSolve !== null,
+    onFinish: (rawMs, penalty) => {
+      if (!room || room.status !== 'IN_PROGRESS') return;
+      setDraftSolve({ roundNumber: room.currentRound, rawMs, penalty });
     },
   });
 
@@ -520,6 +589,9 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
   const nextLocalRound = () => {
     setP1Ms(null);
     setP2Ms(null);
+    setP1Penalty('OK');
+    setP2Penalty('OK');
+    localRoundWinnerRef.current = null;
     setScramble(generateScramble3x3());
   };
 
@@ -638,17 +710,82 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                       ? t.red
                       : p2Timer.phase === 'ready'
                         ? t.green
-                        : t.ink,
+                        : p2Ms !== null && p2Penalty === 'DNF'
+                          ? t.red
+                          : p2Ms !== null && p2Penalty === 'PLUS2'
+                            ? t.orange
+                            : t.ink,
                 },
               ]}
             >
               {p2Timer.phase === 'running'
                 ? formatMs(p2Timer.elapsedMs)
                 : p2Ms !== null
-                  ? formatMs(p2Ms)
+                  ? formatSoloRoundTime(calcLocalEff(p2Ms, p2Penalty), p2Penalty)
                   : '0.00'}
             </Text>
             <Text style={[styles.splitHint, { color: t.muted }]}>Nhấn giữ 0.3s để bấm giờ</Text>
+            {p2Timer.phase === 'idle' && (
+              <View style={{ flexDirection: 'row', gap: 6, marginTop: 8 }}>
+                {p2Ms !== null && p2Ms > 0 && (
+                  <>
+                    <Pressable
+                      onPress={() => applyLocalPenalty('p2', 'OK')}
+                      style={[
+                        styles.pillBtn,
+                        {
+                          backgroundColor: p2Penalty === 'OK' ? t.green : t.surface,
+                          borderWidth: 1,
+                          borderColor: p2Penalty === 'OK' ? t.green : t.border,
+                        },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 11, fontWeight: '900', color: p2Penalty === 'OK' ? '#fff' : t.ink }}>
+                        OK
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => applyLocalPenalty('p2', p2Penalty === 'PLUS2' ? 'OK' : 'PLUS2')}
+                      style={[
+                        styles.pillBtn,
+                        {
+                          backgroundColor: p2Penalty === 'PLUS2' ? t.orange : t.surface,
+                          borderWidth: 1,
+                          borderColor: p2Penalty === 'PLUS2' ? t.orange : t.border,
+                        },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 11, fontWeight: '900', color: p2Penalty === 'PLUS2' ? '#fff' : t.orange }}>
+                        +2
+                      </Text>
+                    </Pressable>
+                  </>
+                )}
+                <Pressable
+                  onPress={() =>
+                    applyLocalPenalty('p2', p2Ms !== null && p2Ms > 0 && p2Penalty === 'DNF' ? 'OK' : 'DNF')
+                  }
+                  style={[
+                    styles.pillBtn,
+                    {
+                      backgroundColor: p2Ms !== null && p2Penalty === 'DNF' ? t.red : t.surface,
+                      borderWidth: 1,
+                      borderColor: p2Ms !== null && p2Penalty === 'DNF' ? t.red : t.redBorder,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '900',
+                      color: p2Ms !== null && p2Penalty === 'DNF' ? '#fff' : t.red,
+                    }}
+                  >
+                    DNF
+                  </Text>
+                </Pressable>
+              </View>
+            )}
           </Pressable>
 
           <View style={styles.midBar}>
@@ -683,17 +820,82 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                       ? t.red
                       : p1Timer.phase === 'ready'
                         ? t.green
-                        : t.ink,
+                        : p1Ms !== null && p1Penalty === 'DNF'
+                          ? t.red
+                          : p1Ms !== null && p1Penalty === 'PLUS2'
+                            ? t.orange
+                            : t.ink,
                 },
               ]}
             >
               {p1Timer.phase === 'running'
                 ? formatMs(p1Timer.elapsedMs)
                 : p1Ms !== null
-                  ? formatMs(p1Ms)
+                  ? formatSoloRoundTime(calcLocalEff(p1Ms, p1Penalty), p1Penalty)
                   : '0.00'}
             </Text>
             <Text style={[styles.splitHint, { color: t.muted }]}>Nhấn giữ 0.3s để bấm giờ</Text>
+            {p1Timer.phase === 'idle' && (
+              <View style={{ flexDirection: 'row', gap: 6, marginTop: 8 }}>
+                {p1Ms !== null && p1Ms > 0 && (
+                  <>
+                    <Pressable
+                      onPress={() => applyLocalPenalty('p1', 'OK')}
+                      style={[
+                        styles.pillBtn,
+                        {
+                          backgroundColor: p1Penalty === 'OK' ? t.green : t.surface,
+                          borderWidth: 1,
+                          borderColor: p1Penalty === 'OK' ? t.green : t.border,
+                        },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 11, fontWeight: '900', color: p1Penalty === 'OK' ? '#fff' : t.ink }}>
+                        OK
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => applyLocalPenalty('p1', p1Penalty === 'PLUS2' ? 'OK' : 'PLUS2')}
+                      style={[
+                        styles.pillBtn,
+                        {
+                          backgroundColor: p1Penalty === 'PLUS2' ? t.orange : t.surface,
+                          borderWidth: 1,
+                          borderColor: p1Penalty === 'PLUS2' ? t.orange : t.border,
+                        },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 11, fontWeight: '900', color: p1Penalty === 'PLUS2' ? '#fff' : t.orange }}>
+                        +2
+                      </Text>
+                    </Pressable>
+                  </>
+                )}
+                <Pressable
+                  onPress={() =>
+                    applyLocalPenalty('p1', p1Ms !== null && p1Ms > 0 && p1Penalty === 'DNF' ? 'OK' : 'DNF')
+                  }
+                  style={[
+                    styles.pillBtn,
+                    {
+                      backgroundColor: p1Ms !== null && p1Penalty === 'DNF' ? t.red : t.surface,
+                      borderWidth: 1,
+                      borderColor: p1Ms !== null && p1Penalty === 'DNF' ? t.red : t.redBorder,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '900',
+                      color: p1Ms !== null && p1Penalty === 'DNF' ? '#fff' : t.red,
+                    }}
+                  >
+                    DNF
+                  </Text>
+                </Pressable>
+              </View>
+            )}
           </Pressable>
         </View>
       ) : room ? (
@@ -1148,12 +1350,16 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
             <Pressable
               style={[styles.onlinePad, { backgroundColor: t.surface, borderColor: t.border }]}
               onPressIn={() => {
+                if (draftSolve || !meInRoom || meInRoom.submittedCurrentRound) return;
                 if (room.status === 'IN_PROGRESS' && connection) {
                   connection.invoke('UpdateStatus', room.roomCode, 'SOLVING').catch(() => {});
                 }
                 onlineTimer.handlePressIn();
               }}
-              onPressOut={onlineTimer.handlePressOut}
+              onPressOut={() => {
+                if (draftSolve || !meInRoom || meInRoom.submittedCurrentRound) return;
+                onlineTimer.handlePressOut();
+              }}
             >
               <Text
                 style={[
@@ -1161,8 +1367,13 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                   {
                     fontFamily: t.mono,
                     fontSize: 58,
-                    color:
-                      onlineTimer.phase === 'holding'
+                    color: draftSolve
+                      ? draftSolve.penalty === 'DNF'
+                        ? t.red
+                        : draftSolve.penalty === 'PLUS2'
+                          ? t.orange
+                          : t.ink
+                      : onlineTimer.phase === 'holding'
                         ? t.red
                         : onlineTimer.phase === 'ready'
                           ? t.green
@@ -1170,17 +1381,192 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                   },
                 ]}
               >
-                {onlineTimer.phase === 'running'
-                  ? formatMs(onlineTimer.elapsedMs)
-                  : formatMs(onlineTimer.elapsedMs || 0)}
+                {meInRoom?.submittedCurrentRound
+                  ? 'DONE'
+                  : draftSolve
+                    ? formatSoloRoundTime(
+                        draftSolve.penalty === 'DNF'
+                          ? null
+                          : draftSolve.penalty === 'PLUS2'
+                            ? draftSolve.rawMs + 2000
+                            : draftSolve.rawMs,
+                        draftSolve.penalty
+                      )
+                    : onlineTimer.phase === 'running'
+                      ? formatMs(onlineTimer.elapsedMs)
+                      : formatMs(onlineTimer.elapsedMs || 0)}
               </Text>
-              <Text style={{ fontSize: 12, fontWeight: '600', color: t.muted, marginTop: 8, textAlign: 'center' }}>
-                {!meInRoom
-                  ? 'Bạn đang xem trực tiếp trận đấu'
-                  : meInRoom.submittedCurrentRound
-                    ? 'Đã gửi kết quả · Đang chờ đối thủ hoàn thành...'
-                    : 'Nhấn giữ 0.3s → thả để bắt đầu ván đấu'}
-              </Text>
+
+              {draftSolve && meInRoom && !meInRoom.submittedCurrentRound ? (
+                <View style={{ alignItems: 'center', gap: 10, marginTop: 12, width: '100%' }}>
+                  <View style={{ flexDirection: 'row', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+                    {draftSolve.rawMs > 0 && (
+                      <>
+                        <Pressable
+                          style={[
+                            styles.pillBtn,
+                            {
+                              backgroundColor: draftSolve.penalty === 'OK' ? t.green : t.surfaceMuted,
+                              borderWidth: 1,
+                              borderColor: draftSolve.penalty === 'OK' ? t.green : t.border,
+                              paddingHorizontal: 14,
+                              paddingVertical: 7,
+                            },
+                          ]}
+                          onPress={() => setDraftSolve((cur) => (cur ? { ...cur, penalty: 'OK' } : null))}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 12.5,
+                              fontWeight: '900',
+                              color: draftSolve.penalty === 'OK' ? '#fff' : t.ink,
+                            }}
+                          >
+                            OK
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          style={[
+                            styles.pillBtn,
+                            {
+                              backgroundColor: draftSolve.penalty === 'PLUS2' ? t.orange : t.surfaceMuted,
+                              borderWidth: 1,
+                              borderColor: draftSolve.penalty === 'PLUS2' ? t.orange : t.orangeBorder,
+                              paddingHorizontal: 14,
+                              paddingVertical: 7,
+                            },
+                          ]}
+                          onPress={() =>
+                            setDraftSolve((cur) =>
+                              cur ? { ...cur, penalty: cur.penalty === 'PLUS2' ? 'OK' : 'PLUS2' } : null
+                            )
+                          }
+                        >
+                          <Text
+                            style={{
+                              fontSize: 12.5,
+                              fontWeight: '900',
+                              color: draftSolve.penalty === 'PLUS2' ? '#fff' : t.orange,
+                            }}
+                          >
+                            +2
+                          </Text>
+                        </Pressable>
+                      </>
+                    )}
+                    <Pressable
+                      style={[
+                        styles.pillBtn,
+                        {
+                          backgroundColor: draftSolve.penalty === 'DNF' ? t.red : t.surfaceMuted,
+                          borderWidth: 1,
+                          borderColor: draftSolve.penalty === 'DNF' ? t.red : t.redBorder,
+                          paddingHorizontal: 14,
+                          paddingVertical: 7,
+                        },
+                      ]}
+                      onPress={() =>
+                        setDraftSolve((cur) =>
+                          cur
+                            ? {
+                                ...cur,
+                                penalty: cur.rawMs === 0 ? 'DNF' : cur.penalty === 'DNF' ? 'OK' : 'DNF',
+                              }
+                            : null
+                        )
+                      }
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: '900',
+                          color: draftSolve.penalty === 'DNF' ? '#fff' : t.red,
+                        }}
+                      >
+                        DNF
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  <View style={{ flexDirection: 'row', gap: 8, width: '88%' }}>
+                    {draftSolve.rawMs === 0 && (
+                      <Pressable
+                        disabled={submittingDraft}
+                        style={[
+                          styles.pillBtn,
+                          {
+                            backgroundColor: t.surfaceMuted,
+                            borderWidth: 1,
+                            borderColor: t.border,
+                            paddingVertical: 11,
+                            paddingHorizontal: 16,
+                            justifyContent: 'center',
+                          },
+                        ]}
+                        onPress={() => setDraftSolve(null)}
+                      >
+                        <Text style={{ fontSize: 13, fontWeight: '800', color: t.ink }}>Hủy</Text>
+                      </Pressable>
+                    )}
+                    <Pressable
+                      disabled={submittingDraft}
+                      style={[
+                        styles.primaryBtn,
+                        {
+                          backgroundColor: t.ink,
+                          marginBottom: 0,
+                          flex: 1,
+                          paddingVertical: 11,
+                        },
+                      ]}
+                      onPress={() => void submitOnlineSolve(draftSolve.rawMs, draftSolve.penalty)}
+                    >
+                      <Text style={[styles.primaryBtnText, { color: t.bg }]}>
+                        {submittingDraft ? 'Đang gửi...' : 'Gửi kết quả'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                  <Text style={{ fontSize: 11, fontWeight: '600', color: t.muted, textAlign: 'center' }}>
+                    {draftSolve.rawMs === 0
+                      ? 'Xác nhận bỏ lượt (DNF) cho ván này hoặc bấm Hủy.'
+                      : 'Kiểm tra +2 / DNF rồi bấm Gửi kết quả'}
+                  </Text>
+                </View>
+              ) : (
+                <>
+                  <Text style={{ fontSize: 12, fontWeight: '600', color: t.muted, marginTop: 8, textAlign: 'center' }}>
+                    {!meInRoom
+                      ? 'Bạn đang xem trực tiếp trận đấu'
+                      : meInRoom.submittedCurrentRound
+                        ? 'Đã gửi kết quả · Đang chờ đối thủ hoàn thành...'
+                        : 'Nhấn giữ 0.3s → thả để bắt đầu ván đấu'}
+                  </Text>
+                  {meInRoom && !meInRoom.submittedCurrentRound && onlineTimer.phase === 'idle' && (
+                    <Pressable
+                      style={[
+                        styles.pillBtn,
+                        {
+                          marginTop: 12,
+                          backgroundColor: t.redSoft,
+                          borderWidth: 1,
+                          borderColor: t.redBorder,
+                          paddingHorizontal: 14,
+                          paddingVertical: 6,
+                        },
+                      ]}
+                      onPress={() =>
+                        setDraftSolve({
+                          roundNumber: room.currentRound,
+                          rawMs: 0,
+                          penalty: 'DNF',
+                        })
+                      }
+                    >
+                      <Text style={{ fontSize: 11.5, fontWeight: '900', color: t.red }}>Bỏ lượt (DNF)</Text>
+                    </Pressable>
+                  )}
+                </>
+              )}
             </Pressable>
           )}
 

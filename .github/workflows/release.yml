@@ -20,10 +20,10 @@ on:
         description: 'macOS runner for iOS build'
         type: choice
         required: true
-        default: 'macos-15-intel'
+        default: 'macos-26-intel'
         options:
-          - macos-15-intel
           - macos-26-intel
+          - macos-15-intel
           - macos-15
           - macos-latest
 
@@ -83,7 +83,7 @@ jobs:
 
   build-ios:
     if: ${{ github.event.inputs.platform != 'android' }}
-    runs-on: ${{ github.event.inputs.macos_runner || 'macos-15-intel' }}
+    runs-on: ${{ github.event.inputs.macos_runner || 'macos-26-intel' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
