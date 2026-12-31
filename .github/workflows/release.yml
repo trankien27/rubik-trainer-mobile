@@ -16,6 +16,16 @@ on:
           - ios
           - both
           - android
+      macos_runner:
+        description: 'macOS runner for iOS build'
+        type: choice
+        required: true
+        default: 'macos-15-intel'
+        options:
+          - macos-15-intel
+          - macos-26-intel
+          - macos-15
+          - macos-latest
 
 permissions:
   contents: write
@@ -73,7 +83,7 @@ jobs:
 
   build-ios:
     if: ${{ github.event.inputs.platform != 'android' }}
-    runs-on: macos-latest
+    runs-on: ${{ github.event.inputs.macos_runner || 'macos-15-intel' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
