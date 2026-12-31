@@ -1,3 +1,8 @@
+## v1.3.2
+- Bổ sung chế độ Solo Luyện Tập Với Bot (3 đối thủ: Minh Quân Sub-25, Gia Huy Sub-20, Hoàng Nam Sub-15) mô phỏng nhịp độ & tâm lý người thật (khựng F2L, vào tay, áp lực match point, +2/DNF), đủ 3 thể thức FT5 / BO5 / Ao5 và tự lưu lượt vào phiên "Solo vs Bot".
+- Hỗ trợ chọn phạt +2 và DNF chủ động (cùng nút Bỏ lượt DNF) trong cả Solo Online 1v1 và Solo 2 người cùng 1 máy trước khi gửi kết quả.
+- Các lượt giải Online Solo 1v1 nay được tự động lưu vào phiên riêng "Solo 1v1" và cộng vào tổng lượt giải, PB & Bảng xếp hạng.
+
 ## v1.3.1
 - Đồng bộ giao diện Solo 1v1 mới theo phong cách phẳng tối giản: chọn thể thức kèm mô tả (FT5 / BO5 / WCA Ao5), phòng chờ Custom Lobby chọn Bên Xanh / Bên Đỏ, đổi bên cho chủ phòng, khu vực Khán giả, nút chia sẻ mã phòng, lịch sử từng ván và dải sticker/emoji nhanh ngay trong chat.
 - Nâng cấp toàn bộ 472 công thức ZBLL với lối vào trực tiếp trong Trung tâm Luyện tập, sơ đồ tầng cuối 2D sắc nét, bộ lọc nhanh theo 7 nhóm OCLL (T, U, L, H, Pi, S, AS), bộ lọc Chưa thuộc / Đã thuộc và nút lướt Trước / Tiếp ngay trong modal chi tiết.

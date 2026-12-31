@@ -207,6 +207,7 @@ export const api = {
     rawMs: number;
     penalty: SolvePenalty;
     scramble: string;
+    comment?: string;
     inspectionMs?: number | null;
   }) => request<SolveDto>('/api/solves', { method: 'POST', body: JSON.stringify(body) }),
   updateSolve: (id: string, body: { penalty: SolvePenalty }) =>

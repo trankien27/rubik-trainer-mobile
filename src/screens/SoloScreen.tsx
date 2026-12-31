@@ -35,6 +35,7 @@ import { useMobileWcaTimer } from '../hooks/useMobileWcaTimer';
 import { api } from '../lib/api';
 import { formatMs, generateScramble3x3 } from '../lib/cubeEngine';
 import { useTheme } from '../theme/ThemeContext';
+import { BotSoloPanel } from '../components/BotSoloPanel';
 import type {
   FriendItemDto,
   SoloChatMessage,
@@ -91,7 +92,7 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
     consumeAutoJoinCode,
   } = useRealtime();
 
-  const [mode, setMode] = useState<'local' | 'online'>(() => (currentUserId ? 'online' : 'local'));
+  const [mode, setMode] = useState<'local' | 'bot' | 'online'>(() => (currentUserId ? 'online' : 'bot'));
   const [scramble, setScramble] = useState(() => generateScramble3x3());
 
   // Local 1v1 state
@@ -642,6 +643,14 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
             </Text>
           </Pressable>
           <Pressable
+            style={[styles.segBtn, mode === 'bot' && [styles.segBtnActive, { backgroundColor: t.surface }]]}
+            onPress={() => setMode('bot')}
+          >
+            <Text style={[styles.segText, { color: mode === 'bot' ? t.ink : t.muted }]}>
+              Đấu Bot
+            </Text>
+          </Pressable>
+          <Pressable
             style={[styles.segBtn, mode === 'online' && [styles.segBtnActive, { backgroundColor: t.surface }]]}
             onPress={() => setMode('online')}
           >
@@ -690,7 +699,9 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
         </View>
       )}
 
-      {mode === 'local' ? (
+      {mode === 'bot' ? (
+        <BotSoloPanel currentUserId={currentUserId} hapticEnabled={hapticEnabled} />
+      ) : mode === 'local' ? (
         <View style={[styles.splitWrap, { borderColor: t.borderStrong }]}>
           <Pressable
             style={[styles.half, { backgroundColor: t.orangeSoft, transform: [{ rotate: '180deg' }] }]}
