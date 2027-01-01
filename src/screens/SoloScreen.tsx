@@ -65,6 +65,7 @@ const FORMAT_OPTIONS = [
   { id: 'FIRST_TO_5' as const, label: 'FT5', sub: 'Chạm 5 điểm' },
   { id: 'BO5' as const, label: 'BO5', sub: 'Thắng 3/5 ván' },
   { id: 'AO5' as const, label: 'WCA Ao5', sub: 'TB 5 ván' },
+  { id: 'AO12' as const, label: 'WCA Ao12', sub: 'TB 12 ván' },
 ] as const;
 
 function formatSoloRoundTime(ms: number | null, penalty: SolvePenalty): string {
@@ -149,8 +150,8 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
 
   // Online SignalR Solo 1v1 state
   const [roomInput, setRoomInput] = useState('');
-  const [format, setFormat] = useState<'FIRST_TO_5' | 'BO5' | 'AO5'>('BO5');
-  const [rematchFormat, setRematchFormat] = useState<'FIRST_TO_5' | 'BO5' | 'AO5'>('BO5');
+  const [format, setFormat] = useState<'FIRST_TO_5' | 'BO5' | 'AO5' | 'AO12'>('BO5');
+  const [rematchFormat, setRematchFormat] = useState<'FIRST_TO_5' | 'BO5' | 'AO5' | 'AO12'>('BO5');
   const [connecting, setConnecting] = useState(false);
   const [room, setRoom] = useState<SoloRoomSnapshot | null>(null);
   const [oppDisconnectedSec, setOppDisconnectedSec] = useState<number | null>(null);
@@ -1300,7 +1301,7 @@ export function SoloScreen({ currentUserId, hapticEnabled, onOpenLogin }: SoloSc
                   )}
 
                   <View style={[styles.seg, { backgroundColor: t.segmentBg }]}>
-                    {(['FIRST_TO_5', 'BO5', 'AO5'] as const).map((f) => (
+                    {(['FIRST_TO_5', 'BO5', 'AO5', 'AO12'] as const).map((f) => (
                       <Pressable
                         key={f}
                         disabled={myRematchVoted}

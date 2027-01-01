@@ -60,13 +60,15 @@ function phaseLabel(phase: BotPhase): string {
   }
 }
 
-function computeAo5(times: (number | null)[]): { ao5Ms: number | null; isDnf: boolean } {
-  if (times.length < 5) return { ao5Ms: null, isDnf: false };
-  const last5 = times.slice(0, 5);
-  const dnfCount = last5.filter((x) => x === null).length;
+function computeTrimmedAvg(times: (number | null)[], size: 5 | 12): { ao5Ms: number | null; isDnf: boolean } {
+  if (times.length < size) return { ao5Ms: null, isDnf: false };
+  const slice = times.slice(0, size);
+  const dnfCount = slice.filter((x) => x === null).length;
   if (dnfCount >= 2) return { ao5Ms: null, isDnf: true };
-  const sorted = last5.map((x) => x ?? Number.MAX_SAFE_INTEGER).sort((a, b) => a - b);
-  return { ao5Ms: Math.round((sorted[1] + sorted[2] + sorted[3]) / 3), isDnf: false };
+  const sorted = slice.map((x) => x ?? Number.MAX_SAFE_INTEGER).sort((a, b) => a - b);
+  let sum = 0;
+  for (let i = 1; i < size - 1; i++) sum += sorted[i];
+  return { ao5Ms: Math.round(sum / (size - 2)), isDnf: false };
 }
 
 export function BotSoloPanel({ currentUserId, hapticEnabled }: BotSoloPanelProps) {
@@ -280,13 +282,14 @@ export function BotSoloPanel({ currentUserId, hapticEnabled }: BotSoloPanelProps
     } else if (format === 'BO5' && (nextPlayerScore >= 3 || nextBotScore >= 3)) {
       isDone = true;
       overallWinner = nextPlayerScore >= 3 ? 'player' : 'bot';
-    } else if (format === 'AO5' && nextRounds.length >= 5) {
+    } else if ((format === 'AO5' && nextRounds.length >= 5) || (format === 'AO12' && nextRounds.length >= 12)) {
       isDone = true;
-      const pAo5 = computeAo5(nextRounds.map((r) => r.playerEffectiveMs));
-      const bAo5 = computeAo5(nextRounds.map((r) => r.botEffectiveMs));
-      if (!pAo5.isDnf && pAo5.ao5Ms !== null && (bAo5.isDnf || bAo5.ao5Ms === null || pAo5.ao5Ms < bAo5.ao5Ms)) {
+      const size: 5 | 12 = format === 'AO12' ? 12 : 5;
+      const pAvg = computeTrimmedAvg(nextRounds.map((r) => r.playerEffectiveMs), size);
+      const bAvg = computeTrimmedAvg(nextRounds.map((r) => r.botEffectiveMs), size);
+      if (!pAvg.isDnf && pAvg.ao5Ms !== null && (bAvg.isDnf || bAvg.ao5Ms === null || pAvg.ao5Ms < bAvg.ao5Ms)) {
         overallWinner = 'player';
-      } else if (!bAo5.isDnf && bAo5.ao5Ms !== null && (pAo5.isDnf || pAo5.ao5Ms === null || bAo5.ao5Ms < pAo5.ao5Ms)) {
+      } else if (!bAvg.isDnf && bAvg.ao5Ms !== null && (pAvg.isDnf || pAvg.ao5Ms === null || bAvg.ao5Ms < pAvg.ao5Ms)) {
         overallWinner = 'bot';
       } else {
         overallWinner = 'draw';
@@ -394,6 +397,7 @@ export function BotSoloPanel({ currentUserId, hapticEnabled }: BotSoloPanelProps
                 { id: 'FIRST_TO_5', label: 'FT5', sub: 'Chạm 5' },
                 { id: 'BO5', label: 'BO5', sub: 'Chạm 3' },
                 { id: 'AO5', label: 'Ao5', sub: 'TB 5 ván' },
+                { id: 'AO12', label: 'Ao12', sub: 'TB 12 ván' },
               ] as const
             ).map((opt) => {
               const active = format === opt.id;
